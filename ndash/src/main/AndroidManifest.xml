@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="one.ndash" android:versionCode="14" android:versionName="0.3.0">
+    <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19" />
+    <application android:label="NDash" android:icon="@drawable/ndash"
+        android:allowBackup="false" android:theme="@style/DashWindow">
+        <meta-data android:name="android.max_aspect" android:value="3.0" />
+        <uses-library android:name="com.hkmc.ext.hcan" android:required="false" />
+        <uses-library android:name="automotive" android:required="false" />
+        <activity android:name=".NDashActivity" android:exported="true" android:screenOrientation="landscape">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

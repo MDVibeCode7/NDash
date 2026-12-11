@@ -1,0 +1,98 @@
+package one.ndash;
+
+import android.content.Context;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.ScrollView;
+
+/** Single-finger paging on the dashboard only. Vertical scrolling stays with ScrollView. */
+final class DashboardSwipe extends ScrollView {
+    interface Step { void move(int direction); }
+    private enum Axis { UNDECIDED, VERTICAL, HORIZONTAL, CANCELLED }
+    private final int index, count, slop;
+    private final float minDistance, flickDistance, slide;
+    private final Step step;
+    private Axis axis = Axis.UNDECIDED;
+    private float startX, startY;
+    private long pressedAt;
+
+    DashboardSwipe(Context context, DashStyle style, int index, int count, Step step) {
+        super(context);
+        this.index = index;
+        this.count = count;
+        this.step = step;
+        slop = ViewConfiguration.get(context).getScaledTouchSlop();
+        minDistance = style.dp(48);
+        flickDistance = style.dp(36);
+        slide = style.dp(32);
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            settle(0);
+            axis = Axis.UNDECIDED;
+            startX = event.getX();
+            startY = event.getY();
+            pressedAt = event.getEventTime();
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            if (axis == Axis.HORIZONTAL || axis == Axis.CANCELLED) {
+                axis = Axis.CANCELLED;
+                settle(80);
+                return true;
+            }
+            axis = Axis.VERTICAL; // Multi-touch is never a page change.
+        } else if (action == MotionEvent.ACTION_MOVE && axis == Axis.UNDECIDED) {
+            float x = Math.abs(event.getX() - startX), y = Math.abs(event.getY() - startY);
+            if (x > slop && x > 1.35f * y) {
+                axis = Axis.HORIZONTAL;
+                MotionEvent cancel = MotionEvent.obtain(event);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                try { super.dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
+            } else if (y > slop) axis = Axis.VERTICAL;
+        }
+
+        if (axis == Axis.CANCELLED) return true;
+        if (axis == Axis.HORIZONTAL) {
+            float delta = event.getX() - startX;
+            int direction = delta < 0 ? 1 : -1;
+            boolean canMove = index + direction >= 0 && index + direction < count;
+            if (action == MotionEvent.ACTION_MOVE) {
+                float drift = canMove ? Math.min(slide, Math.abs(delta) * .25f) : 0;
+                getChildAt(0).setTranslationX(Math.copySign(drift, delta));
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                axis = Axis.UNDECIDED;
+                float travel = Math.abs(delta);
+                long elapsed = event.getEventTime() - pressedAt;
+                boolean flick = elapsed > 0 && elapsed <= 125 && travel >= Math.max(flickDistance, getWidth() * .038f);
+                boolean drag = travel >= Math.max(minDistance, getWidth() * .065f);
+                boolean horizontal = travel > 1.35f * Math.abs(event.getY() - startY);
+                if (action == MotionEvent.ACTION_UP && canMove && horizontal && (drag || flick)) {
+                    step.move(direction);
+                } else settle(80);
+            }
+            return true;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    void slideIn(int direction) {
+        getChildAt(0).setTranslationX(direction * slide);
+        settle(90);
+    }
+
+    private void settle(long ms) {
+        View body = getChildAt(0);
+        if (body == null) return;
+        body.animate().cancel();
+        if (ms == 0) body.setTranslationX(0);
+        else body.animate().translationX(0).setDuration(ms).setInterpolator(new DecelerateInterpolator(1.4f)).start();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        settle(0);
+        super.onDetachedFromWindow();
+    }
+}

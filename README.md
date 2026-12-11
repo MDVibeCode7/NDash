@@ -2,7 +2,7 @@
 
 **A read-only performance dashboard for Hyundai Standard Gen5W.** NDash runs on the factory head unit with NEMESIS. It reads available factory data without an OBD adapter, a phone, or an internet connection. It does not tune the car, operate Launch Control, or change the factory lighting.
 
-[Download the 0.3.0 USB installer](downloads/one.ndash-0.3.0-nemesis-usb.zip) · [Compatibility](#compatibility-and-testing) · [What's new](CHANGELOG.md) · [Report a bug](https://github.com/MDVibeCode7/NDash/issues/new?template=bug-report.yml)
+[Download the 0.3.0 USB installer](downloads/one.ndash-0.3.0-nemesis-usb.zip) · [Compatibility](#compatibility-and-testing) · [Inspect the source](#inspect-the-source) · [Report a bug](https://github.com/MDVibeCode7/NDash/issues/new?template=bug-report.yml) · [What's new](CHANGELOG.md)
 
 **Release candidate.** The 2025 Hyundai Elantra N is the only vehicle used for NDash testing so far. The 0.3.0 build has passed emulator testing; and has passed testing on a 2025 Elantra N.
 
@@ -67,6 +67,12 @@ The signed 0.3.0 APK passed a 0.2.2 upgrade and dashboard testing in the emulato
 - `—` means NDash does not have that reading. The selector is not the actual gear ratio; on the reference car, Park was observed but the other selector positions were not confirmed. A 12V charge percentage is not voltage and may not be available at all.
 - Boost scale, G-force and power/torque estimates are not calibrated against independent instruments on the reference car. Use the factory cluster for driving; NDash is supplementary.
 - Drive logs and timed runs are separate. Save or review them while parked. If the file picker doesn't list a USB volume, your firmware may not expose it to Android's picker.
+
+## Inspect the source
+
+The [Android app](ndash/src/main/) is public under [GPLv3](LICENSE). The factory [speed and telemetry reader](ndash/src/main/java/one/ndash/FactoryTelemetryFeed.java) uses read-only getters, and the [N Mode feed](ndash/src/main/java/one/ndash/FactoryNModeFeed.java) listens for factory readings when available. NDash does not send vehicle control commands. The [Android manifest](ndash/src/main/AndroidManifest.xml) requests no permissions, and the [NEMESIS descriptor](ndash/packaging/NEMESIS.data) installs only the APK, with no service or install hooks.
+
+The [build and verification guide](BUILDING.md) shows how to rebuild without a signing key and compare the compiled contents with the official 0.3.0 APK. The private signing key, vehicle logs, and Hyundai binaries are not in this repository. Use the signed files under [Releases](https://github.com/MDVibeCode7/NDash/releases) for official installations and updates.
 
 ## Report a bug
 

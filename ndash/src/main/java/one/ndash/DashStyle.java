@@ -1,0 +1,170 @@
+package one.ndash;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+final class DashStyle {
+    static final Typeface DIGITS = Typeface.create("sans-serif", Typeface.BOLD);
+    static final Typeface LABEL = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
+    static final Typeface TITLE = Typeface.create("sans-serif-condensed", Typeface.BOLD);
+
+    private final Context context;
+    final DashboardTheme theme;
+    private final float density;
+
+    DashStyle(Context context, DashboardTheme theme) {
+        this.context = context;
+        this.theme = theme;
+        density = context.getResources().getDisplayMetrics().density;
+    }
+
+    int dp(float n) { return Math.round(n * density); }
+
+    TextView label(String value, float size, int color) {
+        TextView text = new TextView(context);
+        text.setIncludeFontPadding(false);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        text.setTypeface(LABEL);
+        text.setText(value);
+        return text;
+    }
+
+    TextView title(String value, float size) {
+        TextView view = label(value, size, theme.text);
+        view.setTypeface(TITLE);
+        return view;
+    }
+
+    TextView number(String value, float size, int color) {
+        TextView text = label(value, size, color);
+        text.setTypeface(DIGITS);
+        text.setSingleLine(true);
+        return text;
+    }
+
+    Button button(String value, View.OnClickListener listener) {
+        Button button = new Button(context);
+        button.setText(value);
+        button.setAllCaps(false);
+        button.setTextSize(15);
+        button.setTextColor(theme.text);
+        button.setTypeface(TITLE);
+        button.setPadding(dp(14), 0, dp(14), 0);
+        button.setMinimumWidth(dp(48));
+        button.setMinWidth(dp(48));
+        button.setMinimumHeight(dp(48));
+        button.setMinHeight(dp(48));
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(selectable());
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    LinearLayout row() {
+        LinearLayout row = new LinearLayout(context);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        return row;
+    }
+
+    LinearLayout column() {
+        LinearLayout v = new LinearLayout(context);
+        v.setOrientation(LinearLayout.VERTICAL);
+        return v;
+    }
+
+    LinearLayout panel(int inset) {
+        LinearLayout panel = column();
+        int pad = dp(inset);
+        panel.setPadding(pad, pad, pad, pad);
+        panel.setBackground(box(theme.panel, theme.border));
+        return panel;
+    }
+
+    void action(View view, View.OnClickListener onClick) {
+        view.setBackground(selectable());
+        view.setFocusable(true);
+        view.setOnClickListener(onClick);
+    }
+
+    void below(LinearLayout parent, View view, int gap, int height) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, height < 0 ? height : dp(height));
+        lp.topMargin = dp(gap);
+        parent.addView(view, lp);
+    }
+
+    void beside(LinearLayout parent, View child, int gap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.leftMargin = dp(gap);
+        parent.addView(child, lp);
+    }
+
+    void share(LinearLayout row, View child, int weight, int gap, int height) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, height < 0 ? height : dp(height), weight);
+        lp.leftMargin = dp(gap);
+        row.addView(child, lp);
+    }
+
+    void fill(LinearLayout column, View child) {
+        column.addView(child, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
+    View rule(int color) {
+        View line = new View(context);
+        line.setBackgroundColor(color);
+        return line;
+    }
+
+    GradientDrawable box(int fill, int line) {
+        GradientDrawable box = new GradientDrawable();
+        box.setColor(fill);
+        box.setCornerRadius(dp(3));
+        box.setStroke(Math.max(1, dp(1)), line);
+        return box;
+    }
+
+    Drawable backdrop() {
+        if (!theme.carbon) return new ColorDrawable(theme.background);
+        int step = Math.max(3, dp(3));
+        Bitmap tile = Bitmap.createBitmap(step * 4, step * 4, Bitmap.Config.ARGB_8888);
+        tile.setDensity(context.getResources().getDisplayMetrics().densityDpi);
+        Canvas canvas = new Canvas(tile);
+        Paint p = new Paint();
+        for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 4; x++) {
+                boolean along = (x - y + 4) % 4 < 2;
+                p.setColor(along ? 0xff131215 : 0xff0e0e11);
+                canvas.drawRect(x * step, y * step, (x + 1) * step, (y + 1) * step, p);
+                p.setColor(along ? 0xff18171a : 0xff141317);
+                canvas.drawRect(x * step, y * step, x * step + (along ? step : 1),
+                        y * step + (along ? 1 : step), p);
+            }
+        }
+        BitmapDrawable result = new BitmapDrawable(context.getResources(), tile);
+        result.setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        return result;
+    }
+
+    private StateListDrawable selectable() {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, box(theme.track, theme.accent));
+        states.addState(new int[]{android.R.attr.state_focused}, box(theme.panel, theme.accent));
+        states.addState(new int[]{android.R.attr.state_selected}, box(theme.panel, theme.accent));
+        states.addState(new int[0], box(theme.panel, theme.border));
+        return states;
+    }
+}

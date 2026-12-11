@@ -1,0 +1,11 @@
+NDash
+Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.
+
+The NDash application and its corresponding source, including the original
+resources, tests, and build and packaging scripts, are licensed under the
+GNU General Public License, version 3 only (GPL-3.0-only). See LICENSE for
+its complete terms.
+
+NDash is an independent community project. It does not include Hyundai or
+Mobis firmware or system libraries. Optional OEM class names in the
+compile-only declarations identify interfaces supplied by the head unit.

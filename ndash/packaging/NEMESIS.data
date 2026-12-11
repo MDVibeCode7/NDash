@@ -1,0 +1,18 @@
+[nemesis]
+version=1.1
+id=one.ndash
+name=NDash
+type=application
+package-version=0.3.0
+short-desc=Read-only performance gauges, drag timing and logs
+detailed-desc=Street, Track and Drag dashboards, five themes, an on-screen shift cue, estimated acceleration and distance splits, local run history, and CSV export. This app does not send vehicle commands.
+changelog=Quicker swipes, eighth and quarter mile, no strip helper.
+os=CN7NPE.CAN.0000.V015.012.260507
+models=cn7npe_ca
+depends=!one.ndash.striptrial
+
+[app.0]
+kind=apk
+path=app/NDash.apk
+package=one.ndash
+component=one.ndash/.NDashActivity

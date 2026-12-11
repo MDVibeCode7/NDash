@@ -1,0 +1,71 @@
+package one.ndash;
+
+import one.ndash.PerformanceTelemetry.Frame;
+import one.ndash.PerformanceTelemetry.Metric;
+import one.ndash.SignalHealth.State;
+
+/** Separate the current data written to logs from last-known values shown to the driver. */
+final class TemperatureSamples {
+    private static final long FRESH_MS = 10_000;
+    private static final long HOLD_UNTIL_MS = 30_000;
+    private static final Metric[] CHANNELS = {Metric.OIL_TEMP, Metric.COOLANT_TEMP};
+    static final TemperatureSamples EMPTY = new TemperatureSamples(-1, Reading.EMPTY, Reading.EMPTY);
+
+    final Reading oil, coolant;
+    private final long packetAt;
+
+    private TemperatureSamples(long packetAt, Reading oil, Reading coolant) {
+        this.packetAt = packetAt;
+        this.oil = oil;
+        this.coolant = coolant;
+    }
+
+    TemperatureSamples accept(Frame frame, long now) {
+        if (now < 0 || now < packetAt) return this;
+        return new TemperatureSamples(now, oil.accept(frame.get(Metric.OIL_TEMP), now), coolant.accept(frame.get(Metric.COOLANT_TEMP), now));
+    }
+
+    Reading forMetric(Metric metric) {
+        if (metric == Metric.OIL_TEMP) return oil;
+        if (metric == Metric.COOLANT_TEMP) return coolant;
+        return null;
+    }
+
+    Frame freshFrame(long now) {
+        float a = oil.fresh(now), b = coolant.fresh(now);
+        return Float.isNaN(a) && Float.isNaN(b) ? PerformanceTelemetry.vehicleUnavailable()
+                : Frame.fromValues(CHANNELS, new float[]{a, b});
+    }
+
+    static final class Reading {
+        private static final Reading EMPTY = new Reading(Float.NaN, -1, false);
+        private final float value;
+        final long seenAt;
+        private final boolean latestValid;
+
+        private Reading(float value, long seenAt, boolean latestValid) {
+            this.value = value;
+            this.seenAt = seenAt;
+            this.latestValid = latestValid;
+        }
+
+        private Reading accept(float sample, long now) {
+            if (Float.isNaN(sample)) return latestValid ? new Reading(value, seenAt, false) : this;
+            return new Reading(sample, now, true);
+        }
+
+        State state(long now) {
+            if (seenAt < 0 || seenAt > now) return State.UNSEEN;
+            long age = now - seenAt;
+            if (age >= HOLD_UNTIL_MS) return State.STALE;
+            return latestValid && age < FRESH_MS ? State.LIVE : State.HELD;
+        }
+
+        float display(long now) {
+            State state = state(now);
+            return state == State.LIVE || state == State.HELD ? value : Float.NaN;
+        }
+
+        private float fresh(long now) { return state(now) == State.LIVE ? value : Float.NaN; }
+    }
+}

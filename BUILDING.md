@@ -1,0 +1,36 @@
+# Build and verify NDash 0.3.0
+
+This is the source for the read-only NDash app (`one.ndash`). See the [README](README.md#compatibility-and-testing) for vehicle compatibility and test status. No N Glow code, retired lighting experiments, signing material, or Hyundai binaries are needed to build this tree.
+
+## Run the tests and build without a signing key
+
+Use Bash and a full **JDK 17**. Building the APK also needs **Android SDK Platform 19**, **Build Tools 35.0.0**, and `zip`. Install the SDK packages with the Android SDK Manager. Set `JAVA_HOME` if JDK 17 is not on `PATH`, and `ANDROID_HOME` if your SDK is outside the default location. The scripts also accept `ANDROID_SDK_ROOT`, `BUILD_TOOLS_DIR`, and an absolute `ANDROID_JAR` path for a separately installed Platform 19 JAR.
+
+```sh
+./scripts/test.sh
+./scripts/build.sh
+```
+
+The first command runs 13 JVM suites without an Android device or vehicle. The second builds `build/NDash-0.3.0-unsigned.apk`; it does not sign or install it. The two hand-written OEM declarations in `ndash/src/compile-stubs/` are compile-time only. The real optional interfaces are supplied by the head unit at runtime, not bundled into the APK.
+
+## Compare against the official APK
+
+Download `NDash-0.3.0.apk` and `NDash-0.3.0.sha256` from the [v0.3.0 release](https://github.com/MDVibeCode7/NDash/releases/tag/v0.3.0) and check that the APK matches the published checksum. Then run with Python 3:
+
+```sh
+python3 scripts/verify-apk.py build/NDash-0.3.0-unsigned.apk /path/to/NDash-0.3.0.apk
+```
+
+This compares the compiled manifest, DEX code, and resources byte-for-byte. It does not compare the APK signature or ZIP container metadata. Keep using the official signed APK or USB installer for normal installs and upgrades. Re-signing with a different key cannot replace the official APK in place.
+
+## Package an already signed APK
+
+```sh
+./scripts/package.sh /path/to/signed/NDash-0.3.0.apk
+```
+
+The packager checks the app ID, version, launch activity, and API 19 signature. It writes the inner NEMESIS package, USB bundle, APK, and SHA-256 manifest under `build/bundles/`; it does not access a signing key. This packages the app for an already configured NEMESIS head unit and does not install or modify firmware.
+
+## License and reporting
+
+See [GPLv3](LICENSE) and the [copyright notice](NOTICE). For a bug, use the [report form](https://github.com/MDVibeCode7/NDash/issues/new?template=bug-report.yml). Keep VINs, full logs, personal drive traces, and signing material out of public issues and pull requests.

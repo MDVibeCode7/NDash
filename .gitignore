@@ -10,3 +10,12 @@
 .keys/
 *.log
 *.csv
+/build/
+/dist/
+local.properties
+*.apk
+*.aab
+*.jar
+*.dex
+*.class
+__pycache__/

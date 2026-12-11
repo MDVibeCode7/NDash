@@ -1,0 +1,41 @@
+package one.ndash;
+
+import android.content.Context;
+import android.widget.LinearLayout;
+
+import one.ndash.PerformanceTelemetry.Frame;
+import one.ndash.PerformanceTelemetry.Metric;
+
+/** Standing-start run timer and live drivetrain readings on the Drag dashboard. */
+final class DragDashboard extends LinearLayout {
+    final AccelerationPanel timer;
+    private final DashboardReadout engine, boost, acceleration;
+
+    DragDashboard(Context context, DashStyle style, DashboardUnits units, boolean narrow,
+                  AccelerationPanel.ChooseTarget choose, Runnable toggle, Runnable history) {
+        super(context);
+        setOrientation(VERTICAL);
+        timer = new AccelerationPanel(context, style, units.get(Metric.SPEED), narrow, choose, toggle, history);
+        style.below(this, timer, 0, -2);
+        LinearLayout strip = style.row();
+        int rpmSize = narrow ? 25 : 33;
+        int digits = narrow ? 33 : 43;
+        engine = new DashboardReadout(context, style, Metric.RPM, units.get(Metric.RPM), "ENGINE SPEED",
+                null, null, rpmSize, null);
+        boost = new DashboardReadout(context, style, Metric.BOOST, units.get(Metric.BOOST), "TURBO BOOST",
+                null, "Scale unverified", digits, null);
+        acceleration = new DashboardReadout(context, style, Metric.G_LONGITUDINAL, units.get(Metric.G_LONGITUDINAL),
+                "LONGITUDINAL G", null, null, digits, null);
+        style.share(strip, engine, 1, 0, -1);
+        style.share(strip, boost, 1, 7, -1);
+        style.share(strip, acceleration, 1, 7, -1);
+        style.below(this, strip, 8, narrow ? 80 : 91);
+    }
+
+    void show(Frame frame, ShiftPattern.Cue shift) {
+        engine.showShift(shift);
+        engine.show(frame.get(Metric.RPM), false);
+        boost.show(frame.get(Metric.BOOST), false);
+        acceleration.show(frame.get(Metric.G_LONGITUDINAL), false);
+    }
+}
