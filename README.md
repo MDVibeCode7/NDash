@@ -4,7 +4,7 @@
 
 [Download the 0.3.0 USB installer](downloads/one.ndash-0.3.0-nemesis-usb.zip) · [Compatibility](#compatibility-and-testing) · [What's new](CHANGELOG.md) · [Report a bug](https://github.com/MDVibeCode7/NDash/issues/new?template=bug-report.yml)
 
-**Release candidate.** The 2025 Hyundai Elantra N is the only vehicle used for NDash testing so far. The 0.3.0 build has passed emulator testing; its on-car check is still pending.
+**Release candidate.** The 2025 Hyundai Elantra N is the only vehicle used for NDash testing so far. The 0.3.0 build has passed emulator testing; and has passed testing on a 2025 Elantra N.
 
 ![NDash Street dashboard in N Carbon, with illustrative telemetry](docs/screenshots/n-carbon.png)
 
