@@ -1,0 +1,12 @@
+.DS_Store
+._*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.pass
+.env*
+.keys/
+*.log
+*.csv

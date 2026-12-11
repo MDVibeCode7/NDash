@@ -1,0 +1,63 @@
+name: Report a bug
+description: Report an NDash dashboard, installation, or data problem.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the problem while parked. Issues are public: do not include your VIN, account details, full system logs, or personal drive traces.
+  - type: input
+    id: ndash-version
+    attributes:
+      label: NDash version
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: vehicle
+    attributes:
+      label: Vehicle year, model, and market
+      placeholder: "2025 Hyundai Elantra N, Canada (or emulator)"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Head-unit type and exact firmware
+      description: Copy the software version from the factory head unit's system information screen. For an emulator, give the Android version.
+      placeholder: "Standard Gen5W / CN7NPE.CAN.S5W_M.V015.012.260507"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: NEMESIS version and installation method
+      description: If known, include the Manager version, USB or APK installation, and whether this was a fresh install or an update.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the screen you were on and what you did just before the problem.
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include the exact error message, if shown, and whether the problem happens every time.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Optional screenshot or short error excerpt
+      description: Remove any personal or vehicle-identifying information before attaching anything.
