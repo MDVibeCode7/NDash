@@ -3,12 +3,12 @@ version=1.1
 id=one.ndash
 name=NDash
 type=application
-package-version=0.3.0
+package-version=0.3.2
 short-desc=Read-only performance gauges, drag timing and logs
-detailed-desc=Street, Track and Drag dashboards, five themes, an on-screen shift cue, estimated acceleration and distance splits, local run history, and CSV export. This app does not send vehicle commands.
-changelog=Quicker swipes, eighth and quarter mile, no strip helper.
-os=CN7NPE.CAN.0000.V015.012.260507
-models=cn7npe_ca
+detailed-desc=Street, Track and Drag gauges, five themes, a shift cue, acceleration estimates, and local history. Opt-in drive reports can be saved to USB where available. Read-only telemetry. Automatic DCT selector on tested firmware only.
+changelog=Auto DCT selector and opt-in drive reports with USB save.
+os=any
+models=any
 depends=!one.ndash.striptrial
 
 [app.0]

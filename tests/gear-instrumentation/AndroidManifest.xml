@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="one.ndash.gearqa">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
+    <application android:label="NDash gear QA" android:hasCode="true">
+        <provider android:name=".ReportDestination" android:authorities="one.ndash.gearqa.documents" android:exported="true" />
+        <activity android:name=".ReportDestination$Bootstrap" android:theme="@android:style/Theme.NoDisplay" android:exported="true" />
+    </application>
+    <instrumentation android:name=".GearInstrumentation" android:targetPackage="one.ndash" />
+</manifest>

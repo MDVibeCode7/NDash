@@ -5,4 +5,6 @@ public class NModeListener {
     public void onPowerTorqueTurboBoostReceived(byte[] packet) {}
     public void onGForceDataReceived(byte[] packet) {}
     public void onOilCoolantTemperature(byte[] packet) {}
+    public void onNAddInfoReceived(byte[] packet) {}
+    public void onIndividualDriveModeChanged(DriveMode mode) {}
 }

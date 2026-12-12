@@ -1,0 +1,192 @@
+package one.ndash;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import one.ndash.PerformanceTelemetry.Frame;
+import one.ndash.PerformanceTelemetry.Metric;
+
+/** A bounded, local, opt-in drive report. No I/O, wall clock, or raw frame storage. */
+final class GearFeedback {
+    static final int DURATION_MINUTES = 20;
+    static final long DURATION_MS = 60_000L * DURATION_MINUTES;
+    private static final long GEAR_STEP_MS = 125;
+    private static final long POLL_STEP_MS = 250;
+    static final int ROW_LIMIT = (int) (DURATION_MS / GEAR_STEP_MS + DURATION_MS / POLL_STEP_MS);
+    private static final int[] GEAR_FIELDS = {8, 4, 5, 14, 13, 15, 16, 17, 18};
+    private static final String EMPTY_PACKET_FIELDS = ",,,,,,,,,,,,,,";
+    private static final Metric[] EXTRA_FIELDS = {Metric.BOOST, Metric.OIL_TEMP, Metric.COOLANT_TEMP, Metric.PEDAL_INPUT,
+            Metric.BRAKE_INPUT, Metric.STEERING_ANGLE, Metric.G_LONGITUDINAL, Metric.G_LATERAL, Metric.POWER,
+            Metric.TORQUE, Metric.BATTERY_CHARGE};
+    private static final String EXTRA_COLUMNS = ",boost_psi_x1000,oil_c_x1000,coolant_c_x1000,pedal_raw_x1000,brake_raw_x1000,"
+            + "steering_deg_x1000,g_long_x1000,g_lat_x1000,power_hp_x1000,torque_lbft_x1000,battery_soc_pct_x1000";
+    enum Transmission {
+        DCT("dct"), MANUAL("manual"), UNSPECIFIED("unspecified");
+        final String id;
+        Transmission(String id) { this.id = id; }
+    }
+    enum End {
+        USER("user"), BACKGROUND("background"), TIME_LIMIT("time_limit"), ROW_LIMIT("row_limit");
+        final String id;
+        End(String id) { this.id = id; }
+    }
+    private volatile boolean capturing;
+    private long started, lastPacket, lastGearAt, lastPoll;
+    private int packets, rows;
+    private String product, build, lastGear, finished;
+    private Transmission transmission;
+    private boolean decodeGear;
+    private boolean expanded;
+    private StringBuilder body;
+
+    boolean active() { return capturing; }
+    synchronized boolean expanded() { return capturing && expanded; }
+    synchronized String text() { return finished; }
+
+    // Keep large reports out of Android's shared Intent transaction buffer.
+    static boolean canShare(String report) { return report != null && report.length() <= 48 * 1024; }
+
+    static final class Preview {
+        private static final int PAGE_CHARS = 4096;
+        private final String report;
+        private final List<Integer> offsets = new ArrayList<>();
+
+        Preview(String report) {
+            this.report = report;
+            offsets.add(0);
+            for (int start = 0; start < report.length(); ) {
+                int end = Math.min(start + PAGE_CHARS, report.length());
+                if (end < report.length()) {
+                    int newline = report.lastIndexOf('\n', end - 1);
+                    if (newline >= start) end = newline + 1;
+                }
+                offsets.add(end);
+                start = end;
+            }
+        }
+
+        int size() { return offsets.size() - 1; }
+        String page(int index) { return report.substring(offsets.get(index), offsets.get(index + 1)); }
+    }
+
+    synchronized boolean start(Transmission type, String product, String build, long now) {
+        return start(type, product, build, now, false);
+    }
+
+    synchronized boolean start(Transmission type, String product, String build, long now, boolean includeExpanded) {
+        if (capturing || finished != null || type == null || now < 0) return false;
+        started = now;
+        lastPacket = lastGearAt = lastPoll = -1;
+        packets = rows = 0;
+        transmission = type;
+        expanded = includeExpanded;
+        this.product = firmwareToken(product);
+        this.build = firmwareToken(build);
+        decodeGear = ConfirmedDctSelector.matchesFirmware(this.product, this.build);
+        finished = lastGear = null;
+        body = new StringBuilder(2048);
+        capturing = true;
+        return true;
+    }
+
+    synchronized void packet(long now, byte[] packet) {
+        if (now < lastPacket || !inside(now)) return;
+        lastPacket = now;
+        if (packets < Integer.MAX_VALUE) packets++;
+        if (lastGearAt >= 0 && now - lastGearAt < GEAR_STEP_MS) return;
+        int length = packet == null ? 0 : packet.length;
+        StringBuilder row = new StringBuilder().append(length);
+        if (decodeGear && (length == 19 || length == 41)) {
+            row.append(',').append(packet[length == 19 ? 3 : 19] & 255);
+            for (int offset : GEAR_FIELDS) row.append(',').append(packet[offset] & 255);
+            if (length == 41) {
+                // The OEM substitutes a temperature sentinel when this word is invalid, then still reads type/confirm.
+                int atWord = (packet[36] & 255) << 8 | (packet[37] & 255);
+                row.append(',').append(atWord).append(',').append(packet[38] & 255).append(',')
+                        .append(packet[39] & 255).append(',').append(atWord < 255 ? 1 : 0);
+            } else row.append(",,,,");
+        } else row.append(EMPTY_PACKET_FIELDS);
+        String sample = row.toString();
+        if (sample.equals(lastGear)) return;
+        lastGear = sample;
+        lastGearAt = now;
+        if (reserve(now)) body.append("gear,").append(now - started).append(',').append(sample).append('\n');
+    }
+
+    synchronized void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge) {
+        poll(now, rawSelector, rawPark, kmh, rpm, rpmAge, null);
+    }
+
+    synchronized void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge, Frame extra) {
+        if (!inside(now) || (lastPoll >= 0 && now - lastPoll < POLL_STEP_MS)) return;
+        lastPoll = now;
+        if (!reserve(now)) return;
+        body.append("poll,").append(now - started).append(',');
+        appendCode(body, rawSelector);
+        body.append(',');
+        appendCode(body, rawPark);
+        body.append(',');
+        if (PerformanceTelemetry.isSpeedSample(kmh)) body.append(Math.round(kmh * 10));
+        body.append(',');
+        boolean validRpm = rpm >= 0 && rpm <= 10000 && rpmAge >= 0 && rpmAge <= 500;
+        if (validRpm) body.append(Math.round(rpm));
+        body.append(',');
+        if (validRpm) body.append(rpmAge);
+        if (expanded) {
+            for (Metric channel : EXTRA_FIELDS) {
+                body.append(',');
+                float v = extra == null ? Float.NaN : extra.get(channel);
+                if (!Float.isNaN(v) && !Float.isInfinite(v)) body.append(Math.round(v * 1000));
+            }
+        }
+        body.append('\n');
+    }
+
+    synchronized void tick(long now) { inside(now); }
+
+    synchronized void stop(long now, End reason) {
+        if (!capturing) return;
+        long elapsed = Math.max(0, Math.min(DURATION_MS, now - started));
+        finished = "NDash gear feedback v1\napp_version=0.3.2\nproduct=" + product + "\nfirmware=" + build
+                + "\ntransmission=" + transmission.id + "\nscope=" + (expanded ? "expanded" : "gear")
+                + "\noem_gear_decode=" + (decodeGear ? "matched" : "length_only")
+                + "\nduration_ms=" + elapsed + "\nstop=" + reason.id + "\npackets=" + packets + "\nrows=" + rows
+                + "\n# Elapsed times are local observations, not sensor timestamps. Empty fields are unavailable.\n"
+                + "# Gear/temperature codes and estimated values are not calibration data.\n"
+                + "# gear,elapsed_ms,bytes,sel,scu,ems_current,reverse,tcu_target,tcu_alternate,tcu_drive_warning_raw,ems_up,ems_down,ems_desired,at_word_raw,gear_type,target_confirm,at_word_below_sentinel\n"
+                + "# poll,elapsed_ms,hscan_selector_raw,park_raw,speed_kmh_x10,rpm,rpm_age_ms"
+                + (expanded ? EXTRA_COLUMNS : "") + "\n"
+                + body;
+        body = null;
+        lastGear = null;
+        capturing = false;
+    }
+
+    synchronized void discard() {
+        capturing = false;
+        body = null;
+        lastGear = null;
+        finished = null;
+    }
+
+    private boolean inside(long now) {
+        if (!capturing || now < started) return false;
+        if (now - started < DURATION_MS) return true;
+        stop(now, End.TIME_LIMIT);
+        return false;
+    }
+
+    private boolean reserve(long now) {
+        if (rows >= ROW_LIMIT) { stop(now, End.ROW_LIMIT); return false; }
+        rows++;
+        return true;
+    }
+
+    private static String firmwareToken(String token) {
+        return token != null && token.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,79}") ? token : "unavailable";
+    }
+
+    private static void appendCode(StringBuilder out, float raw) {
+        if (raw >= -128 && raw <= 255 && raw == (int) raw) out.append((int) raw);
+    }
+}

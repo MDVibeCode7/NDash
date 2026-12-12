@@ -281,11 +281,13 @@ final class LiveDashboard extends LinearLayout {
         return panel;
     }
 
-    void show(Frame frame, Timeline.Peaks peaks, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift) {
+    void show(Frame frame, Timeline.Peaks peaks, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
+              float selector) {
         shiftLamp.show(shift);
         for (Tile tile : tiles) {
             TemperatureSamples.Reading temp = temperatures.forMetric(tile.metric);
-            if (temp == null) tile.update(tile.peak ? peaks.high(tile.metric) : frame.get(tile.metric), false);
+            if (tile.metric == Metric.GEAR_SELECTOR) tile.update(selector, false);
+            else if (temp == null) tile.update(tile.peak ? peaks.high(tile.metric) : frame.get(tile.metric), false);
             else tile.update(temp.display(now), temp.state(now) == SignalHealth.State.HELD);
         }
         for (GForceCard meter : forces) meter.update(frame.get(Metric.G_LATERAL), frame.get(Metric.G_LONGITUDINAL));

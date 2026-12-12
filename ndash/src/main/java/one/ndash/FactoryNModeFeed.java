@@ -1,10 +1,12 @@
 package one.ndash;
 
 import android.content.Context;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 
+import com.hkmc.micom.DriveMode;
 import com.hkmc.micom.NModeListener;
 import com.hkmc.micom.NModeManager;
 
@@ -20,14 +22,16 @@ final class FactoryNModeFeed {
     private final Context context;
     private final Handler main;
     private final Runnable onUpdate;
+    private final GearFeedback feedback;
     private HandlerThread thread;
     private Handler worker;
     private Session session;
 
-    FactoryNModeFeed(Context context, Handler main, Runnable onUpdate) {
+    FactoryNModeFeed(Context context, Handler main, Runnable onUpdate, GearFeedback feedback) {
         this.context = context.getApplicationContext();
         this.main = main;
         this.onUpdate = onUpdate;
+        this.feedback = feedback;
     }
 
     void start() {
@@ -37,7 +41,7 @@ final class FactoryNModeFeed {
             thread.start();
             worker = new Handler(thread.getLooper());
         }
-        final Session opening = new Session(main, onUpdate);
+        final Session opening = new Session(main, onUpdate, feedback);
         session = opening;
         worker.post(new Runnable() {
             @Override public void run() { opening.open(context); }
@@ -65,6 +69,28 @@ final class FactoryNModeFeed {
     }
 
     long lastValidAt(Metric metric) { return session == null ? -1 : session.lastValidAt(metric); }
+
+    float displaySelector(long now, float legacy, boolean fresh, boolean parkConfirmed) {
+        return session == null ? ConfirmedDctSelector.legacySelector(legacy, fresh, parkConfirmed)
+                : session.selector.dashboardSelector(now, legacy, fresh, parkConfirmed);
+    }
+
+    void observePark(long now) {
+        if (session != null) session.selector.observePark(now);
+    }
+
+    ConfirmedDctSelector.Detection selectorDetection() {
+        if (session != null) return session.selector.detection();
+        return ConfirmedDctSelector.matchesFirmware(Build.PRODUCT, Build.VERSION.INCREMENTAL)
+                ? ConfirmedDctSelector.Detection.WAITING : ConfirmedDctSelector.Detection.UNSUPPORTED;
+    }
+
+    void sampleFeedback(long now, float rawSelector, float rawPark, float kmh, Frame extra) {
+        TimedFrame observation = session == null ? null : session.power;
+        float rpm = observation == null ? Float.NaN : observation.frame.get(Metric.RPM);
+        long age = observation == null ? -1 : now - observation.timestamp;
+        feedback.poll(now, rawSelector, rawPark, kmh, rpm, age, extra);
+    }
 
     ShiftPattern.Cue shiftCue(ShiftLight setting, ShiftPattern pattern, long now) {
         // Capture one immutable packet: the RPM and its time must describe the same observation.
@@ -130,6 +156,9 @@ final class FactoryNModeFeed {
         private final SignalHealth health = new SignalHealth();
         private Registration registration;
         private final Handler main;
+        private final GearFeedback feedback;
+        private final ConfirmedDctSelector selector = new ConfirmedDctSelector(
+                ConfirmedDctSelector.matchesFirmware(Build.PRODUCT, Build.VERSION.INCREMENTAL));
         private Runnable onUpdate;
         private boolean notificationPending;
         private final Runnable notification = new Runnable() {
@@ -143,9 +172,10 @@ final class FactoryNModeFeed {
             }
         };
 
-        Session(Handler main, Runnable onUpdate) {
+        Session(Handler main, Runnable onUpdate, GearFeedback feedback) {
             this.main = main;
             this.onUpdate = onUpdate;
+            this.feedback = feedback;
         }
 
         synchronized void acceptPower(byte[] packet) {
@@ -174,6 +204,18 @@ final class FactoryNModeFeed {
             if (closed) return;
             temperatures = temperatures.accept(PerformanceTelemetry.nModeTemperatures(packet), SystemClock.elapsedRealtime());
             notifyChanged();
+        }
+
+        synchronized void acceptSelector(byte[] packet) {
+            if (closed) return;
+            long now = SystemClock.elapsedRealtime();
+            boolean changed = selector.accept(packet, now);
+            if (feedback.active()) feedback.packet(now, packet);
+            if (changed) notifyChanged();
+        }
+
+        synchronized void acceptDriveProfile(int valid, byte[] deviceOnStatus) {
+            if (!closed && selector.acceptProfile(valid, deviceOnStatus, SystemClock.elapsedRealtime())) notifyChanged();
         }
 
         synchronized long lastValidAt(Metric metric) { return health.last(metric); }
@@ -242,22 +284,43 @@ final class FactoryNModeFeed {
 
         Registration(Context context, final Session session) {
             manager = new NModeManager(context);
-            listener = new NModeListener() {
-                @Override public void onPowerTorqueTurboBoostReceived(byte[] packet) {
-                    session.acceptPower(packet);
-                }
+            NModeListener profile = session.selector.supportsFirmware() ? profileListener(context, session) : null;
+            listener = profile != null ? profile : new ReadListener(session);
+        }
 
-                @Override public void onOilCoolantTemperature(byte[] packet) {
-                    session.acceptTemperatures(packet);
+        private static NModeListener profileListener(Context context, Session session) {
+            try {
+                Class<?> mode = Class.forName("com.hkmc.micom.DriveMode", false, context.getClassLoader());
+                if (mode.getField("mIsValid").getType() == byte.class && mode.getField("mDeviceOnStatus").getType() == byte[].class
+                        && NModeListener.class.getMethod("onIndividualDriveModeChanged", mode).getReturnType() == void.class) {
+                    return new ProfileListener(session);
                 }
-
-                @Override public void onGForceDataReceived(byte[] packet) {
-                    session.acceptFriction(packet);
-                }
-            };
+            } catch (ReflectiveOperationException | SecurityException | LinkageError missing) {
+                // Only the extra receive event is optional. Keep the normal gauges and Park fallback.
+            }
+            return null;
         }
 
         void register() { manager.registerNModeListener(listener); }
         void unregister() { manager.unregisterNModeListener(listener); }
+    }
+
+    private static class ReadListener extends NModeListener {
+        final Session session;
+        ReadListener(Session session) { this.session = session; }
+
+        @Override public void onPowerTorqueTurboBoostReceived(byte[] packet) { session.acceptPower(packet); }
+        @Override public void onOilCoolantTemperature(byte[] packet) { session.acceptTemperatures(packet); }
+        @Override public void onGForceDataReceived(byte[] packet) { session.acceptFriction(packet); }
+        @Override public void onNAddInfoReceived(byte[] packet) { session.acceptSelector(packet); }
+    }
+
+    /** Never resolved for other builds; this only receives an existing factory event. */
+    private static final class ProfileListener extends ReadListener {
+        ProfileListener(Session session) { super(session); }
+
+        @Override public void onIndividualDriveModeChanged(DriveMode mode) {
+            if (mode != null) session.acceptDriveProfile(mode.mIsValid, mode.mDeviceOnStatus);
+        }
     }
 }

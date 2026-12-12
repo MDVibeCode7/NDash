@@ -7,6 +7,7 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,6 +27,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -42,7 +44,8 @@ import one.ndash.PerformanceTelemetry.Unit;
 public final class NDashActivity extends Activity implements LiveDashboard.Actions {
     private static final String AUTHOR_HANDLE = "MDVibeCode7";
     private static final String AUTHOR_PROFILE = "https://github.com/" + AUTHOR_HANDLE;
-    private enum Page { DASH, SETTINGS, LAYOUT, SHIFT_LIGHT, LOGS, LIVE_PEAKS, LOG_PEAKS, GRAPH, RUNS, RUN_REVIEW, BOOST_CHECK, WARMUP, SIGNALS }
+    private enum Page { DASH, SETTINGS, LAYOUT, SHIFT_LIGHT, LOGS, LIVE_PEAKS, LOG_PEAKS, GRAPH, RUNS, RUN_REVIEW,
+        BOOST_CHECK, WARMUP, SIGNALS, GEAR_TOOLS, GEAR_REVIEW }
     private enum Dashboard {
         STREET("Street"), TRACK("Track"), DRAG("Drag");
         final String label;
@@ -54,6 +57,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private static final String SHIFT_MODE = "shift.pattern.v1";
     private static final int EXPORT_CSV = 721;
     private static final int IMPORT_REFERENCE = 722;
+    private static final int EXPORT_GEAR_REPORT = 723;
+
     private static final long MAX_REFERENCE_SHIFT_MS = SessionLog.MAX_DURATION_MS;
     private static final Metric[] RUN_CHANNELS = {Metric.SPEED, Metric.RPM, Metric.BOOST, Metric.G_LONGITUDINAL, Metric.G_LATERAL};
     private static final String[] RUN_CHANNEL_LABELS = {"SPEED", "RPM", "BOOST", "LONG G", "LAT G"};
@@ -63,6 +68,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private final PerformanceHistory recent = new PerformanceHistory();
     private final PerformanceHistory temperatures = new PerformanceHistory(WarmupPanel.WINDOW_MS, WarmupPanel.INTERVAL_MS);
     private final SignalHealth polledHealth = new SignalHealth();
+    private final GearFeedback gearFeedback = new GearFeedback();
+    private final GearUsbExport gearUsb = new GearUsbExport();
+
     private final Timeline.Peaks openingPeaks = new Timeline.Peaks();
     private final DashboardUnits units = new DashboardUnits();
     private final AccelerationTimer acceleration = new AccelerationTimer();
@@ -75,6 +83,15 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private Frame hscan = PerformanceTelemetry.vehicleUnavailable();
     private FactoryTelemetryFeed.Status carStatus = FactoryTelemetryFeed.Status.CHECKING;
     private boolean foreground;
+
+    private boolean feedbackExpanded;
+    private boolean feedbackShownActive;
+    private boolean gearLastMoving;
+    private long gearSpeedAt = -1;
+    private GearFeedback.Preview gearPreview;
+    private int gearPreviewPage;
+    private String gearNotice = "";
+    private GearFeedback.Transmission feedbackType = GearFeedback.Transmission.UNSPECIFIED;
     private boolean refreshPending;
     private long openedAt;
     private long nextLogSampleAt;
@@ -101,6 +118,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private Page runsBack = Page.DASH;
     private Page warmupBack = Page.SETTINGS;
     private Page signalsBack = Page.SETTINGS;
+    private Page gearBack = Page.SETTINGS;
     private List<RunHistory.Entry> runs = Collections.emptyList();
     private final List<RunHistory.Entry> selectedRuns = new ArrayList<>(2);
     private RunHistory.Entry runA, runB;
@@ -110,6 +128,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private String pendingExport;
     private boolean pendingRunExport;
     private String pendingReference;
+    private String pendingGearReport;
     private boolean documentBusy;
     private SessionLog.Entry boostSession;
     private SessionLog.Data boostTrace, referenceTrace;
@@ -129,6 +148,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private SignalPanel signalPanel;
     private TextView connection;
     private TextView recordingClock;
+    private TextView dctStatus;
+    private TextView gearCaptureBadge;
+    private TextView gearNoticeView;
     private Button recordButton;
     private AlertDialog dialog;
 
@@ -142,6 +164,11 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             long nextTick = SystemClock.uptimeMillis() + PerformanceHistory.SAMPLE_INTERVAL_MS;
             long now = SystemClock.elapsedRealtime();
             Frame values = readFrame(now);
+            sampleGearFeedback(now, values);
+            if (dctStatus != null) {
+                String caption = engine.selectorDetection().caption;
+                if (!TextUtils.equals(caption, dctStatus.getText())) dctStatus.setText(caption);
+            }
             long elapsed = now - openedAt;
             recent.add(elapsed, values);
             openingPeaks.add(elapsed, values);
@@ -170,6 +197,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         vsync = Choreographer.getInstance();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         preferences = getSharedPreferences("dashboard", MODE_PRIVATE);
+
         theme = DashboardTheme.restore(preferences.getString("theme", ""));
         homeLayout = DashboardLayout.restore(preferences.getString(HOME_LAYOUT, null));
         shiftLight = ShiftLight.restore(preferences.getString(SHIFT_LIGHT, null));
@@ -179,7 +207,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         directory = new File(getFilesDir(), "sessions");
         runsDirectory = new File(getFilesDir(), "runs");
         openedAt = SystemClock.elapsedRealtime();
-        engine = new FactoryNModeFeed(this, ui, this::requestRefresh);
+        engine = new FactoryNModeFeed(this, ui, this::requestRefresh, gearFeedback);
         car = new FactoryTelemetryFeed(this, ui, this::onFactoryReading);
         if (state != null) {
             int dashboardIndex = state.getInt("dashboardIndex");
@@ -219,6 +247,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     @Override protected void onPause() {
         foreground = false;
+        gearFeedback.stop(SystemClock.elapsedRealtime(), GearFeedback.End.BACKGROUND);
         shiftPattern.reset();
         if (shiftPreview != null) shiftPreview.stop();
         vsync.removeFrameCallback(updateRequested);
@@ -259,6 +288,17 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         long now = SystemClock.elapsedRealtime();
         if (status == FactoryTelemetryFeed.Status.LIVE) {
             if (speedObservedAt <= now) polledHealth.observe(readings, speedObservedAt);
+            float speed = readings.get(Metric.SPEED);
+            if (speedObservedAt >= 0 && speedObservedAt >= gearSpeedAt && speedObservedAt <= now
+                    && now - speedObservedAt < ConfirmedDctSelector.DISPLAY_AGE_MS && PerformanceTelemetry.isSpeedSample(speed)) {
+                gearSpeedAt = speedObservedAt;
+                gearLastMoving = speed > 0.5f;
+                if (gearLastMoving && (page == Page.GEAR_TOOLS || page == Page.GEAR_REVIEW)) {
+                    if (dialog != null) dialog.dismiss();
+                    move(Page.DASH);
+                }
+            }
+            if (factoryParkConfirmed(now)) engine.observePark(now);
             acceleration.onSpeed(speedObservedAt, readings.get(Metric.SPEED), now);
             if (wasActive && runCapture != null && (acceleration.active() || acceleration.completedMs() >= 0)) {
                 runCapture.observe(acceleration, speedObservedAt, readFrame(now));
@@ -295,15 +335,16 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         if (page != Page.DASH) return;
         Frame values = readFrame(now);
         openingPeaks.add(now - openedAt, values);
-        boolean hasReadings = values.hasReadings();
+        float selector = live == null && track == null ? Float.NaN : mainSelector(now);
+        boolean hasReadings = values.hasReadings() || !Float.isNaN(selector);
         if (!hasReadings) {
             String state = carStatus == FactoryTelemetryFeed.Status.CHECKING ? "○  CONNECTING" : "○  NO VEHICLE DATA";
             if (!TextUtils.equals(connection.getText(), state)) connection.setText(state);
         }
         connection.setVisibility(hasReadings ? View.GONE : View.VISIBLE);
         ShiftPattern.Cue shift = engine.shiftCue(shiftLight, shiftPattern, now);
-        if (live != null) live.show(values, openingPeaks, engine.temperatureSamples(), now, shift);
-        if (track != null) track.show(values, openingPeaks.high(Metric.SPEED), engine.temperatureSamples(), now, shift);
+        if (live != null) live.show(values, openingPeaks, engine.temperatureSamples(), now, shift, selector);
+        if (track != null) track.show(values, openingPeaks.high(Metric.SPEED), engine.temperatureSamples(), now, shift, selector);
         if (drag != null) drag.show(values, shift);
     }
 
@@ -321,6 +362,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         connection = null;
         recordButton = null;
         recordingClock = null;
+        dctStatus = null;
+        gearCaptureBadge = null;
+        gearNoticeView = null;
         boolean narrow = getResources().getConfiguration().screenWidthDp < 820;
         boolean dashboard = page == Page.DASH;
         LinearLayout screen = style.column();
@@ -385,9 +429,11 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                 warmupPanel.trend(SystemClock.elapsedRealtime() - openedAt);
                 break;
             case SIGNALS:
-                signalPanel = new SignalPanel(this, style, units, narrow, this::openLogs);
+                signalPanel = new SignalPanel(this, style, units, narrow, this::openLogs, () -> openGearTools(Page.SIGNALS));
                 style.below(body, signalPanel, 0, -2);
                 break;
+            case GEAR_TOOLS: showGearTools(body); break;
+            case GEAR_REVIEW: showGearReview(body); break;
         }
         setContentView(screen);
         long now = SystemClock.elapsedRealtime();
@@ -443,6 +489,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             if (narrow) bar.beside(nav, connection, 7);
             bar.below(strip, nav, 4, -2);
         }
+        gearCaptureBadge = bar.label("●  VOLUNTEER DRIVE CAPTURE ON", 13, bar.theme.recording());
+        gearCaptureBadge.setVisibility(gearFeedback.active() ? View.VISIBLE : View.GONE);
+        bar.below(strip, gearCaptureBadge, 3, -2);
         bar.below(strip, bar.rule(bar.theme.border), 6, 1);
         return strip;
     }
@@ -512,6 +561,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             case BOOST_CHECK: return "Boost reference check";
             case WARMUP: return "Warm-up";
             case SIGNALS: return "Signal check";
+            case GEAR_TOOLS: return "Gear & volunteer report";
+            case GEAR_REVIEW: return "Review volunteer report";
             default: return "NDash";
         }
     }
@@ -716,7 +767,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private boolean canChooseDocument() {
-        if (!foreground || documentBusy || pendingExport != null || pendingReference != null) return false;
+        if (!foreground || documentBusy || pendingExport != null || pendingReference != null || pendingGearReport != null) return false;
         if (recorder != null) { toast("Stop and save the active log before opening the file picker."); return false; }
         if (acceleration.speedAt(SystemClock.elapsedRealtime()) > 0.5f) {
             toast("Park before opening the file picker.");
@@ -753,6 +804,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == EXPORT_GEAR_REPORT) { saveChosenGearReport(result, data); return; }
         if (request != EXPORT_CSV && request != IMPORT_REFERENCE) return;
         String id = request == EXPORT_CSV ? pendingExport : pendingReference;
         boolean run = pendingRunExport;
@@ -882,6 +934,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         style.share(tools, style.button("Warm-up  ›", v -> openWarmup(Page.SETTINGS)), 1, 7, -2);
         style.share(tools, style.button("Signal check  ›", v -> openSignals(Page.SETTINGS)), 1, 7, -2);
         style.below(body, tools, 8, -2);
+        style.below(body, style.button("Gear & volunteer report  ›", v -> openGearTools(Page.SETTINGS)), 6, -2);
         style.below(body, credits(), 12, -2);
         section(body, "DISPLAY UNITS", "Set each reading independently. Existing logs follow your choices.");
         Metric[] metrics = Metric.values();
@@ -1270,6 +1323,267 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void openSignals(Page back) { signalsBack = back; move(Page.SIGNALS); }
 
+    private float mainSelector(long now) {
+        float legacy = hscan.get(Metric.GEAR_SELECTOR);
+        boolean fresh = carStatus == FactoryTelemetryFeed.Status.LIVE && SignalHealth.state(legacy,
+                polledHealth.last(Metric.GEAR_SELECTOR), now, SignalPanel.POLL_AGE_MS) == SignalHealth.State.LIVE;
+        return engine.displaySelector(now, legacy, fresh, factoryParkConfirmed(now));
+    }
+
+    private boolean factoryParkConfirmed(long now) {
+        if (carStatus != FactoryTelemetryFeed.Status.LIVE) return false;
+        FactoryTelemetryFeed.SelectorBatteryDetails details = car.selectorBatteryDetails(now);
+        return details != null && now - details.observedAt < ConfirmedDctSelector.DISPLAY_AGE_MS
+                && details.park.status == FactoryGetter.Status.VALUE && details.park.raw == 1
+                && details.frame.get(Metric.GEAR_SELECTOR) == 0
+                && PerformanceTelemetry.canConfirmPark(details.frame.get(Metric.SPEED), Float.NaN);
+    }
+
+    private void sampleGearFeedback(long now, Frame current) {
+        if (gearFeedback.active()) {
+            FactoryTelemetryFeed.SelectorBatteryDetails details = carStatus == FactoryTelemetryFeed.Status.LIVE
+                    ? car.selectorBatteryDetails(now) : null;
+            if (details != null && now - details.observedAt >= ConfirmedDctSelector.DISPLAY_AGE_MS) details = null;
+            float rawSelector = details == null ? Float.NaN : details.selector.raw;
+            float rawPark = details == null ? Float.NaN : details.park.raw;
+            float speed = details == null ? Float.NaN : details.frame.get(Metric.SPEED);
+            if (SignalHealth.state(speed, polledHealth.last(Metric.SPEED), now,
+                    ConfirmedDctSelector.DISPLAY_AGE_MS) != SignalHealth.State.LIVE) speed = Float.NaN;
+            Frame extra = gearFeedback.expanded() ? (details == null ? engine.readings(now) : current) : null;
+            engine.sampleFeedback(now, rawSelector, rawPark, speed, extra);
+        }
+        if (page == Page.GEAR_TOOLS && feedbackShownActive != gearFeedback.active()) render();
+        if (gearCaptureBadge != null) {
+            int visibility = gearFeedback.active() ? View.VISIBLE : View.GONE;
+            if (gearCaptureBadge.getVisibility() != visibility) gearCaptureBadge.setVisibility(visibility);
+        }
+    }
+
+    private void openGearTools(Page back) {
+        if (!gearControlsAllowed()) return;
+        gearBack = back;
+        move(Page.GEAR_TOOLS);
+    }
+
+    /** Block known motion until a new stopped sample; missing speed does not prove Park. */
+    private boolean gearControlsAllowed() {
+        if (!foreground || documentBusy || pendingGearReport != null) return false;
+        if (gearLastMoving) {
+            toast("Safely park before using gear report controls.");
+            return false;
+        }
+        return true;
+    }
+
+    private void showGearTools(LinearLayout body) {
+        section(body, "DCT SELECTOR", "Automatically detects the supported DCT. Shows P/R/N/D, not a gear number.");
+        dctStatus = style.label(engine.selectorDetection().caption, 16, theme.text);
+        style.below(body, dctStatus, 5, -2);
+
+        section(body, "VOLUNTEER DRIVE CAPTURE", "Start and finish while safely parked. Leave NDash open during your normal drive. Nothing is uploaded automatically.");
+        feedbackShownActive = gearFeedback.active();
+        if (feedbackShownActive) {
+            style.below(body, style.label("Capture running · Ends after " + GearFeedback.DURATION_MINUTES + " minutes or when NDash leaves the foreground.",
+                    16, theme.text), 5, -2);
+            style.below(body, style.button("Stop capture", v -> {
+                if (!gearControlsAllowed()) return;
+                gearFeedback.stop(SystemClock.elapsedRealtime(), GearFeedback.End.USER);
+                render();
+            }), 5, -2);
+        } else if (gearFeedback.text() != null) {
+            style.below(body, style.label("Capture stopped. Review exactly what you can save or share.", 16, theme.text), 5, -2);
+            style.below(body, style.button("Review report", v -> {
+                if (gearControlsAllowed()) {
+                    gearPreviewPage = 0;
+                    move(Page.GEAR_REVIEW);
+                }
+            }), 5, -2);
+            style.below(body, style.button("Discard report", v -> confirmDiscardGearReport()), 5, -2);
+        } else {
+            style.below(body, style.label("Choose your transmission. Manual means a clutch-pedal car, not DCT M mode.",
+                    15, theme.dim), 5, -2);
+            LinearLayout types = style.row();
+            GearFeedback.Transmission[] choices = {GearFeedback.Transmission.DCT, GearFeedback.Transmission.MANUAL,
+                    GearFeedback.Transmission.UNSPECIFIED};
+            String[] labels = {"DCT", "Manual (6MT)", "Not sure"};
+            for (int i = 0; i < choices.length; i++) {
+                GearFeedback.Transmission choice = choices[i];
+                Button pick = style.button(labels[i], v -> {
+                    if (!gearControlsAllowed()) return;
+                    feedbackType = choice;
+                    render();
+                });
+                pick.setSelected(feedbackType == choice);
+                style.share(types, pick, 1, i == 0 ? 0 : 5, -2);
+            }
+            style.below(body, types, 5, -2);
+            style.below(body, style.button("Capture scope: " + (feedbackExpanded ? "Expanded" : "Gear only"), v -> {
+                if (!gearControlsAllowed()) return;
+                feedbackExpanded = !feedbackExpanded;
+                render();
+            }), 5, -2);
+            style.below(body, style.button("Start volunteer capture", v -> confirmGearCapture()), 5, -2);
+        }
+        style.below(body, style.label("No VIN, serial, location, contacts, system logs, or prior drive logs. "
+                + "The in-app copy stays in memory; it is lost on restart unless you save or share it.", 15, theme.dim), 7, -2);
+    }
+
+
+    private void confirmGearCapture() {
+        if (!gearControlsAllowed() || gearFeedback.active() || gearFeedback.text() != null) return;
+        String scope = "Head-unit firmware and app version, your transmission choice, elapsed time, speed, RPM, "
+                + "and allowlisted gear/temperature codes. Unsupported firmware provides packet lengths, not guessed codes.";
+        if (feedbackExpanded) scope += " Expanded also includes available boost, engine temperatures, pedal, brake, steering, "
+                + "G-force, power, torque and 12V charge readings.";
+        showDialog(dialogBuilder().setTitle("Start a local volunteer capture?").setMessage(scope
+                + "\n\nStart only while safely parked. Keep NDash in front, drive normally, and don't touch the screen while moving. "
+                + "Capture stops after " + GearFeedback.DURATION_MINUTES + " minutes or on leaving NDash. Nothing is sent.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Start capture", (d, n) -> {
+                    if (gearControlsAllowed() && gearFeedback.start(feedbackType, Build.PRODUCT,
+                            Build.VERSION.INCREMENTAL, SystemClock.elapsedRealtime(), feedbackExpanded)) move(Page.DASH);
+                }));
+    }
+
+    private void showGearReview(LinearLayout body) {
+        String report = gearFeedback.text();
+        if (report == null) {
+            style.below(body, style.label("No finished report in this session.", 16, theme.dim), 0, -2);
+            return;
+        }
+        style.below(body, style.label("Stay parked. Review the report, then insert one storage-only USB drive, not the NEMESIS installer.",
+                15, theme.dim), 0, -2);
+        LinearLayout row = style.row();
+        style.share(row, style.button("Save to USB", v -> saveGearReportToUsb(report)), 1, 0, -2);
+        style.share(row, style.button("Choose file location", v -> chooseGearReportFile(report)), 1, 6, -2);
+        style.below(body, row, 5, -2);
+        row = style.row();
+        if (GearFeedback.canShare(report)) style.share(row, style.button("Share report", v -> shareGearReport(report)), 1, 0, -2);
+        else style.share(row, style.label("For long reports, save the file and share it from another device.", 14, theme.dim), 1, 0, -2);
+        style.share(row, style.button("Discard report", v -> confirmDiscardGearReport()), 1, 6, -2);
+        style.below(body, row, 5, -2);
+        gearNoticeView = style.label(gearNotice, 15, theme.text);
+        gearNoticeView.setVisibility(gearNotice.isEmpty() ? View.GONE : View.VISIBLE);
+        style.below(body, gearNoticeView, 6, -2);
+
+        if (gearPreview == null) gearPreview = new GearFeedback.Preview(report);
+        if (gearPreview.size() > 1) {
+            row = style.row();
+            Button previous = style.button("Previous page", v -> pageGearPreview(-1));
+            previous.setEnabled(gearPreviewPage > 0);
+            Button next = style.button("Next page", v -> pageGearPreview(1));
+            next.setEnabled(gearPreviewPage + 1 < gearPreview.size());
+            style.share(row, previous, 1, 0, -2);
+            style.beside(row, style.label("Page " + (gearPreviewPage + 1) + " of " + gearPreview.size(), 14, theme.dim), 6);
+            style.share(row, next, 1, 6, -2);
+            style.below(body, row, 5, -2);
+        }
+        TextView preview = style.label(gearPreview.page(gearPreviewPage), 14, theme.text);
+        preview.setTypeface(android.graphics.Typeface.MONOSPACE);
+        preview.setTextIsSelectable(true);
+        style.below(body, preview, 8, -2);
+    }
+
+    private void pageGearPreview(int direction) {
+        if (!gearControlsAllowed()) return;
+        gearPreviewPage = Math.max(0, Math.min(gearPreview.size() - 1, gearPreviewPage + direction));
+        render();
+    }
+
+    private void confirmDiscardGearReport() {
+        if (!gearControlsAllowed()) return;
+        showDialog(dialogBuilder().setTitle("Discard this report?")
+                .setMessage("This clears the in-app copy. Files you already saved or shared are unaffected.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Discard", (d, n) -> {
+                    if (gearControlsAllowed()) {
+                        gearFeedback.discard();
+                        gearPreview = null;
+                        gearNotice = "";
+                        move(Page.GEAR_TOOLS);
+                    }
+                }));
+    }
+
+    private void saveGearReportToUsb(String report) {
+        if (!gearControlsAllowed() || report != gearFeedback.text()) return;
+        documentBusy = true;
+        showGearNotice("Saving to USB… Leave the drive inserted.");
+        files.execute(() -> {
+            String notice;
+            try { notice = "Saved to USB: " + gearUsb.save(report); }
+            catch (GearUsbExport.Unavailable unavailable) { notice = unavailable.getMessage(); }
+            catch (IOException | RuntimeException failure) {
+                notice = "USB save could not be verified. Your report is still here. Try Choose file location.";
+            }
+            final String result = notice;
+            ui.post(() -> finishGearSave(result));
+        });
+    }
+
+    private void showGearNotice(String notice) {
+        gearNotice = notice;
+        if (gearNoticeView != null && !isDestroyed()) {
+            gearNoticeView.setText(notice);
+            gearNoticeView.setVisibility(notice.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private void finishGearSave(String notice) {
+        documentBusy = false;
+        showGearNotice(notice);
+    }
+
+    private void chooseGearReportFile(String report) {
+        if (!gearControlsAllowed() || !canChooseDocument() || report != gearFeedback.text()) return;
+        pendingGearReport = report;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain").putExtra(Intent.EXTRA_TITLE, "NDash-gear-feedback.txt");
+        if (!chooseDocument(intent, EXPORT_GEAR_REPORT)) {
+            pendingGearReport = null;
+            showGearNotice("File picker unavailable. Your report is still here.");
+        }
+    }
+
+    private void saveChosenGearReport(int result, Intent data) {
+        String report = pendingGearReport;
+        pendingGearReport = null;
+        if (report == null || documentBusy) return;
+        if (result != RESULT_OK || data == null || gearLastMoving) {
+            showGearNotice("No report saved. Your report is still here.");
+            return;
+        }
+        Uri uri = data.getData();
+        if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+            toast("No document was selected.");
+            return;
+        }
+        documentBusy = true;
+        files.execute(() -> {
+            try {
+                byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new IOException("Destination cannot be opened");
+                    out.write(bytes);
+                }
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (!GearUsbExport.matches(in, bytes)) throw new IOException("Document readback differs");
+                }
+            } catch (IOException | RuntimeException failure) {
+                ui.post(() -> finishGearSave("Could not verify the selected file. Your report is still here."));
+                return;
+            }
+            ui.post(() -> finishGearSave("Volunteer report saved to the selected file."));
+        });
+    }
+
+    private void shareGearReport(String report) {
+        if (!gearControlsAllowed() || !canChooseDocument() || report != gearFeedback.text() || !GearFeedback.canShare(report)) return;
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "NDash volunteer gear report")
+                .putExtra(Intent.EXTRA_TEXT, report);
+        try { startActivity(Intent.createChooser(send, "Share volunteer report")); }
+        catch (ActivityNotFoundException | SecurityException unavailable) { toast("No share app found. Try Save to USB."); }
+    }
+
     private void openSelectorBatteryDetails() {
         FactoryTelemetryFeed.SelectorBatteryDetails details = car.selectorBatteryDetails(SystemClock.elapsedRealtime());
         String report = details == null ? "No recent factory poll.\n" + carStatus.label : details.describe();
@@ -1414,6 +1728,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             case BOOST_CHECK: boostTrace = referenceTrace = null; openLogs(); break;
             case WARMUP: move(warmupBack); break;
             case SIGNALS: move(signalsBack); break;
+            case GEAR_TOOLS: move(gearBack); break;
+            case GEAR_REVIEW: move(Page.GEAR_TOOLS); break;
             case LAYOUT: move(Page.SETTINGS); break;
             case SHIFT_LIGHT: move(Page.SETTINGS); break;
             default: move(Page.DASH);

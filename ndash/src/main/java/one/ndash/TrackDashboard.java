@@ -92,11 +92,12 @@ final class TrackDashboard extends LinearLayout {
         if (size.height != height) { size.height = height; upper.setLayoutParams(size); }
     }
 
-    void show(Frame frame, float peakSpeed, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift) {
+    void show(Frame frame, float peakSpeed, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
+              float selectorPosition) {
         tach.shiftLamp.show(shift);
         tach.show(frame.get(Metric.RPM));
         speed.show(frame.get(Metric.SPEED), false);
-        selector.show(frame.get(Metric.GEAR_SELECTOR), false);
+        selector.show(selectorPosition, false);
         boost.show(frame.get(Metric.BOOST), false);
         peak.show(peakSpeed, false);
         oil.show(temperatures.oil.display(now), temperatures.oil.state(now) == State.HELD);

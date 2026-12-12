@@ -14,7 +14,7 @@ import one.ndash.PerformanceTelemetry.Unit;
 
 /** Diagnostics are about sample availability. A live value does not imply known calibration. */
 final class SignalPanel extends LinearLayout {
-    private static final long POLL_AGE_MS = 1500;
+    static final long POLL_AGE_MS = 1500;
     private static final Metric[] POLLED = {Metric.SPEED, Metric.GEAR_SELECTOR, Metric.PEDAL_INPUT, Metric.BRAKE_INPUT,
             Metric.STEERING_ANGLE, Metric.BATTERY_CHARGE};
     private static final Metric[] ENGINE = {Metric.RPM, Metric.BOOST, Metric.OIL_TEMP, Metric.COOLANT_TEMP,
@@ -23,7 +23,8 @@ final class SignalPanel extends LinearLayout {
     private final TextView feed;
     private long previousUpdate = Long.MIN_VALUE;
 
-    SignalPanel(Context context, DashStyle style, DashboardUnits units, boolean narrow, Runnable goToLogs) {
+    SignalPanel(Context context, DashStyle style, DashboardUnits units, boolean narrow, Runnable goToLogs,
+                Runnable gearTools) {
         super(context);
         setOrientation(VERTICAL);
         LinearLayout top = style.row();
@@ -31,6 +32,7 @@ final class SignalPanel extends LinearLayout {
         style.share(top, feed, 1, 0, -2);
         style.beside(top, style.button("Compare boost from a log  ›", v -> goToLogs.run()), 6);
         style.below(this, top, 0, -2);
+        style.below(this, style.button("Gear & volunteer report  ›", v -> gearTools.run()), 4, -2);
         style.below(this, style.label("Age is time since NDash last read a valid value. Live does not mean calibrated.", 15, style.theme.dim), 6, -2);
 
         LinearLayout sources = style.row();

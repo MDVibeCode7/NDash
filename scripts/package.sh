@@ -17,6 +17,19 @@ if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] ||
     printf 'Invalid standalone NDash package descriptor.\n' >&2
     exit 1
 fi
+LC_ALL=C awk '
+    /^(short-desc|changelog|detailed-desc)=/ {
+        sep = index($0, "=")
+        key = substr($0, 1, sep - 1)
+        limit = key == "detailed-desc" ? 256 : 64
+        size = length(substr($0, sep + 1))
+        if (size > limit) {
+            printf "NEMESIS %s is %d bytes; maximum is %d.\n", key, size, limit > "/dev/stderr"
+            bad = 1
+        }
+    }
+    END { exit (bad ? 1 : 0) }
+' "$descriptor"
 badging="$("$tools/aapt" dump badging "$apk")"
 if ! [[ "$badging" == *"package: name='one.ndash' "*" versionName='$version'"* ]] ||
    ! [[ "$badging" == *"sdkVersion:'19'"* && "$badging" == *"targetSdkVersion:'19'"* &&
@@ -24,6 +37,7 @@ if ! [[ "$badging" == *"package: name='one.ndash' "*" versionName='$version'"* ]
     printf 'The APK must be one.ndash %s, API 19, with the NDash launch activity.\n' "$version" >&2
     exit 1
 fi
+[[ "$("$tools/aapt" dump permissions "$apk")" == 'package: one.ndash' ]]
 "$tools/apksigner" verify --min-sdk-version 19 --max-sdk-version 19 "$apk"
 
 mkdir -p build/bundles
