@@ -2,9 +2,9 @@
 
 **A read-only performance dashboard for Hyundai Standard Gen5W.** NDash runs on the factory head unit with NEMESIS. It reads available factory data without an OBD adapter, a phone, or an internet connection. It does not tune the car, operate Launch Control, or change the factory lighting.
 
-[Download the 0.3.2 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.2/one.ndash-0.3.2-any-nemesis-usb.zip) · [Compatibility](COMPATIBILITY.md) · [Inspect the source](#inspect-the-source) · [Report a bug](https://github.com/MDVibeCode7/NDash/issues/new?template=bug-report.yml) · [What's new](CHANGELOG.md)
+[Download the 0.3.7 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.7/one.ndash-0.3.7-nemesis-usb.zip) · [Compatibility](COMPATIBILITY.md) · [Inspect the source](#inspect-the-source) · [Report a bug](https://github.com/MDVibeCode7/NDash/issues/new?template=bug-report.yml) · [What's new](CHANGELOG.md)
 
-**0.3.2 prerelease.** Adds opt-in volunteer drive capture and a USB report export. The signed build passed emulator testing. Automatic DCT detection and physical USB report export still need a check on the head unit.
+**0.3.7 prerelease.** Adds automatic DCT M1–M8 on the reference Canadian firmware and direct USB export for saved drives, runs, and volunteer reports. The signed build passed emulator testing. Its drive-program transition behavior still needs a check on the head unit. Six-speed manual gear numbers are not yet supported.
 
 ![NDash Street dashboard in N Carbon, with illustrative telemetry](docs/screenshots/n-carbon.png)
 
@@ -18,11 +18,11 @@
 
 Swipe left or right across the dashboard, or tap its tab. In **Settings → Shift light**, pick a threshold and a steady amber or progressive on-screen cue. The cue is off by default. Its settings preview works without revving. There is no physical strip mode or separate helper in this release.
 
-Start a drive log and switch pages without interrupting the recording. While parked, browse peaks, scrub graphs, compare two saved runs, or export to CSV through the Android file picker. **Warm-up** shows recent oil and coolant trends. **Signal check** shows which readings are missing or stale instead of substituting a number. Logs and runs stay on the head unit unless you export them.
+Start a drive log and switch pages without interrupting the recording. While parked, browse peaks, scrub graphs, compare two saved runs, or choose **Export CSV to USB** on a saved drive or run. **Warm-up** shows recent oil and coolant trends. **Signal check** shows which readings are missing or stale instead of substituting a number. Export leaves the original drive or run unchanged.
 
 ### Volunteer drive reports
 
-In **Settings → Gear & volunteer report**, start a capture while parked. Leave NDash visible and drive normally; the report collects available gear inputs, speed, and RPM for up to 20 minutes without on-road interaction. After parking, review the report and choose **Save to USB** with a storage-only stick. If direct save is unavailable, try **Choose file location**. Nothing is uploaded. See the [collection steps and privacy limits](COMPATIBILITY.md#send-a-useful-compatibility-report).
+In **Settings → Gear & volunteer report**, start a capture while parked. Leave NDash visible and drive normally; the report collects available gear inputs, speed, and RPM for up to 20 minutes without on-road interaction. After parking, review the report and choose **Save to USB** with a storage-only stick. A completed report stored privately can be reopened after a restart if you need to retry. Nothing is uploaded. See the [collection steps and privacy limits](COMPATIBILITY.md#send-a-useful-compatibility-report).
 
 ### Drag timing
 
@@ -50,33 +50,33 @@ These are screenshots of NDash 0.3.0 running in the test emulator, with sample d
 
 Earlier builds were tested on a **2025 Hyundai Elantra N (Canada)** with **Standard Gen5W**, firmware `CN7NPE.CAN.S5W_M.V015.012.260507`. See [compatibility notes](COMPATIBILITY.md) for community reports and which readings have actually been checked.
 
-NEMESIS uses `os=any` and `models=any` for this installer. That removes two installer filters; it does not verify every vehicle or broaden the app's firmware-specific decoding. The signed 0.3.2 APK passed a 0.3.0 upgrade and report export tests on the emulator. This exact build has not been tested on the radio.
+NEMESIS uses `os=any` and `models=any` for this installer. That removes two installer filters; it does not verify every vehicle or broaden the app's firmware-specific decoding. The signed 0.3.6 → 0.3.7 upgrade, synthetic mode-change checks and USB exports passed on the emulator. The reference owner compared M1–M8 with the cluster in 0.3.5; this exact build has not been tested on the radio.
 
 ## Install with NEMESIS
 
 1. Use a head unit with NEMESIS already installed. Park before installing or configuring NDash.
-2. If upgrading, export important logs and runs first. If you installed the old **NDash Factory Strip Trial**, uninstall **that helper** from NEMESIS Manager first. If it reports recovery pending, don't force removal.
-3. Extract `one.ndash-0.3.2-any-nemesis-usb.zip` to the USB root. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
+2. If upgrading, export important logs and runs first; NEMESIS Manager can remove the previous APK and its data. If you installed the old **NDash Factory Strip Trial**, uninstall **that helper** from NEMESIS Manager first. If it reports recovery pending, don't force removal.
+3. Extract `one.ndash-0.3.7-nemesis-usb.zip` to the USB root. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
 4. Insert the USB and confirm the NDash install in NEMESIS Manager. Launch **NDash** from Android Apps or My Packages. Remove it through My Packages if you no longer need it.
 
 | Download | Use |
 | --- | --- |
-| [USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.2/one.ndash-0.3.2-any-nemesis-usb.zip) | Normal installation through NEMESIS using a USB drive. |
-| [NEMESIS package](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.2/one.ndash-0.3.2-any-nemesis-package.zip) | The inner package for NEMESIS Store use, not a second install. |
-| [Signed APK](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.2/NDash-0.3.2.apk) | For an existing supported APK installation path. Not needed if you used the USB installer. |
-| [SHA-256 checksums](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.2/NDash-0.3.2.sha256) | Verify the downloads before installing. |
+| [USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.7/one.ndash-0.3.7-nemesis-usb.zip) | Manual installation through NEMESIS using a USB drive. |
+| [NEMESIS package](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.7/one.ndash-0.3.7-nemesis-package.zip) | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
+| [Signed APK](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.7/NDash-0.3.7.apk) | For an existing supported APK installation path. Not needed if you used the USB installer. |
+| [SHA-256 checksums](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.7/NDash-0.3.7.sha256) | Verify the downloads before installing. |
 
 ## Reading the gauges
 
-- `—` means NDash does not have that reading. On the reference Canadian firmware, the app can enable P/R/N/D automatically when factory evidence confirms the applicable transmission. This is not the actual engaged gear; DCT M-mode and six-speed manual gear numbers remain unverified. A 12V charge percentage is not voltage and may not be available at all.
+- `—` means NDash does not have a supported, fresh reading. On the reference Canadian firmware, Street and Track show P/R/N/D and automatic M1–M8 when the DCT is qualified and the target inputs agree. **DCT target** is not a measurement of engagement. A 12V charge percentage is not voltage and may not be available at all.
 - Boost scale, G-force and power/torque estimates are not calibrated against independent instruments on the reference car. Use the factory cluster for driving; NDash is supplementary.
-- Drive logs and timed runs are separate. Save or review them while parked. If the file picker doesn't list a USB volume, your firmware may not expose it to Android's picker.
+- Drive logs and timed runs are separate. Save or review them while parked. Direct USB export requires a writable removable drive visible to the app. Safely eject the drive after export.
 
 ## Inspect the source
 
 The [Android app](ndash/src/main/) is public under [GPLv3](LICENSE). The factory [speed and telemetry reader](ndash/src/main/java/one/ndash/FactoryTelemetryFeed.java) uses read-only getters, and the [N Mode feed](ndash/src/main/java/one/ndash/FactoryNModeFeed.java) listens for factory readings when available. NDash does not send vehicle control commands. The [Android manifest](ndash/src/main/AndroidManifest.xml) requests no permissions, and the [NEMESIS descriptor](ndash/packaging/NEMESIS.data) installs only the APK, with no service or install hooks.
 
-The [build and verification guide](BUILDING.md) shows how to rebuild without a signing key and compare the compiled contents with the official 0.3.2 APK. The private signing key, vehicle logs, and Hyundai binaries are not in this repository. Use the signed files under [Releases](https://github.com/MDVibeCode7/NDash/releases) for official installations and updates.
+The [build and verification guide](BUILDING.md) shows how to rebuild without a signing key and compare the compiled contents with the signed 0.3.7 APK. The private signing key, vehicle logs, and Hyundai binaries are not in this repository. Use the signed files under [Releases](https://github.com/MDVibeCode7/NDash/releases) for installations and updates.
 
 ## Report a bug
 

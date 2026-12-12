@@ -6,6 +6,8 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 
+import java.lang.reflect.Field;
+
 import com.hkmc.micom.DriveMode;
 import com.hkmc.micom.NModeListener;
 import com.hkmc.micom.NModeManager;
@@ -70,9 +72,10 @@ final class FactoryNModeFeed {
 
     long lastValidAt(Metric metric) { return session == null ? -1 : session.lastValidAt(metric); }
 
-    float displaySelector(long now, float legacy, boolean fresh, boolean parkConfirmed) {
-        return session == null ? ConfirmedDctSelector.legacySelector(legacy, fresh, parkConfirmed)
-                : session.selector.dashboardSelector(now, legacy, fresh, parkConfirmed);
+    ConfirmedDctSelector.Readout displaySelector(long now, float legacy, boolean parkConfirmed) {
+        boolean fresh = !Float.isNaN(legacy);
+        return session == null ? ConfirmedDctSelector.Readout.position(ConfirmedDctSelector.legacySelector(legacy, fresh, parkConfirmed))
+                : session.selector.dashboardReadout(now, legacy, fresh, parkConfirmed);
     }
 
     void observePark(long now) {
@@ -85,11 +88,13 @@ final class FactoryNModeFeed {
                 ? ConfirmedDctSelector.Detection.WAITING : ConfirmedDctSelector.Detection.UNSUPPORTED;
     }
 
-    void sampleFeedback(long now, float rawSelector, float rawPark, float kmh, Frame extra) {
+    void sampleFeedback(long now, float rawSelector, float rawPark, float kmh, Frame extra, float legacy, boolean parkConfirmed) {
         TimedFrame observation = session == null ? null : session.power;
         float rpm = observation == null ? Float.NaN : observation.frame.get(Metric.RPM);
         long age = observation == null ? -1 : now - observation.timestamp;
-        feedback.poll(now, rawSelector, rawPark, kmh, rpm, age, extra);
+        ConfirmedDctSelector.Diagnostic diagnostic = session == null || extra == null ? null
+                : session.selector.diagnostic(now, legacy, !Float.isNaN(legacy), parkConfirmed);
+        feedback.poll(now, rawSelector, rawPark, kmh, rpm, age, extra, diagnostic);
     }
 
     ShiftPattern.Cue shiftCue(ShiftLight setting, ShiftPattern pattern, long now) {
@@ -214,8 +219,16 @@ final class FactoryNModeFeed {
             if (changed) notifyChanged();
         }
 
-        synchronized void acceptDriveProfile(int valid, byte[] deviceOnStatus) {
-            if (!closed && selector.acceptProfile(valid, deviceOnStatus, SystemClock.elapsedRealtime())) notifyChanged();
+        GearFeedback.ModeScope modeScope(long now) {
+            return !closed && selector.supportsFirmware() ? feedback.modeScope(now) : null;
+        }
+
+        synchronized void acceptDriveProfile(int valid, byte[] deviceOnStatus, GearFeedback.ModeScope scope, int modeRaw) {
+            if (closed) return;
+            ConfirmedDctSelector.ProfileEvent profile = selector.acceptProfile(valid, deviceOnStatus, SystemClock.elapsedRealtime());
+            if (profile == null) return;
+            if (scope != null) feedback.recordMode(scope, profile, modeRaw);
+            if (profile.qualificationChanged) notifyChanged();
         }
 
         synchronized long lastValidAt(Metric metric) { return health.last(metric); }
@@ -293,12 +306,19 @@ final class FactoryNModeFeed {
                 Class<?> mode = Class.forName("com.hkmc.micom.DriveMode", false, context.getClassLoader());
                 if (mode.getField("mIsValid").getType() == byte.class && mode.getField("mDeviceOnStatus").getType() == byte[].class
                         && NModeListener.class.getMethod("onIndividualDriveModeChanged", mode).getReturnType() == void.class) {
-                    return new ProfileListener(session);
+                    return new ProfileListener(session, modeField(mode));
                 }
             } catch (ReflectiveOperationException | SecurityException | LinkageError missing) {
                 // Only the extra receive event is optional. Keep the normal gauges and Park fallback.
             }
             return null;
+        }
+
+        private static Field modeField(Class<?> driveMode) {
+            try {
+                Field field = driveMode.getField("mCurrentDrviceMode"); // Exact stock field name on the supported build.
+                return field.getType() == byte.class ? field : null;
+            } catch (NoSuchFieldException | SecurityException | LinkageError unavailable) { return null; }
         }
 
         void register() { manager.registerNModeListener(listener); }
@@ -317,10 +337,18 @@ final class FactoryNModeFeed {
 
     /** Never resolved for other builds; this only receives an existing factory event. */
     private static final class ProfileListener extends ReadListener {
-        ProfileListener(Session session) { super(session); }
+        private final Field modeField;
+        ProfileListener(Session session, Field modeField) { super(session); this.modeField = modeField; }
 
         @Override public void onIndividualDriveModeChanged(DriveMode mode) {
-            if (mode != null) session.acceptDriveProfile(mode.mIsValid, mode.mDeviceOnStatus);
+            if (mode == null || session.closed) return;
+            GearFeedback.ModeScope scope = modeField == null ? null : session.modeScope(SystemClock.elapsedRealtime());
+            int raw = -1;
+            if (scope != null) {
+                try { raw = modeField.getByte(mode) & 255; }
+                catch (IllegalAccessException | IllegalArgumentException unavailable) { /* Keep profile evidence without the code. */ }
+            }
+            session.acceptDriveProfile(mode.mIsValid, mode.mDeviceOnStatus, scope, raw);
         }
     }
 }

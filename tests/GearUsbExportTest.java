@@ -2,6 +2,7 @@ package one.ndash;
 
 import static one.ndash.NDashSettingsTest.require;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringReader;
@@ -9,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.stream.Stream;
@@ -30,6 +32,23 @@ final class GearUsbExportTest {
             require(Arrays.equals(Files.readAllBytes(port0.resolve(first)), REPORT.getBytes(StandardCharsets.UTF_8)), "read back exact report bytes");
             require(new String(Files.readAllBytes(port0.resolve(second)), StandardCharsets.UTF_8).equals(REPORT + "# second\n"), "full second report");
             require(port0.toFile().list().length == 2 && port1.toFile().list().length == 0, "only the two selected outputs exist");
+
+            SessionLog.Data drive = new SessionLog.Data();
+            PerformanceTelemetry.Frame sample = PerformanceTelemetry.vehicleUnavailable();
+            for (int i = 0; i < 10_000; i++) drive.add(new SessionLog.Sample(i * SessionLog.SAMPLE_MS, sample));
+            ByteArrayOutputStream csv = new ByteArrayOutputStream();
+            SessionLog.exportCsv(drive, csv);
+            require(csv.size() > 8192, "CSV spans readback buffers");
+            String csvA = usb.saveCsv("NDash-drive-1700000000000.csv", drive, () -> null);
+            String csvB = usb.saveCsv("NDash-drive-1700000000000.csv", drive, () -> null);
+            require(csvA.startsWith("NDash-drive-1700000000000-") && csvA.endsWith(".csv") && !csvA.equals(csvB),
+                    "multiple CSV exports use distinct safe filenames");
+            require(Arrays.equals(Files.readAllBytes(port0.resolve(csvA)), csv.toByteArray())
+                    && Arrays.equals(Files.readAllBytes(port0.resolve(csvB)), csv.toByteArray()), "full long CSV matches on both exports");
+            try { usb.saveCsv("../outside.csv", drive, () -> null); throw new AssertionError("unsafe CSV destination accepted"); }
+            catch (IOException rejected) { require(rejected.getMessage().equals("Invalid CSV filename"), "invalid CSV name rejected before write"); }
+            Files.delete(port0.resolve(csvA));
+            Files.delete(port0.resolve(csvB));
 
             write(table, mount(scratch, 14, "rw", "vfat"));
             refuses(usb, "never write into an unmounted usb directory");
@@ -58,12 +77,51 @@ final class GearUsbExportTest {
             String onEscapedPath = new GearUsbExport(spaced.toFile(), table.toFile()).save(REPORT);
             require(Arrays.equals(Files.readAllBytes(spacedPort.resolve(onEscapedPath)), REPORT.getBytes(StandardCharsets.UTF_8)),
                     "match kernel-escaped mount paths; tests also run from a source folder with spaces");
+
+            write(table, mount(port1, 91, "rw", "vfat"));
+            Path scoped = Files.createDirectories(port1.resolve("Android/data/one.ndash/files"));
+            Path internal = Files.createDirectories(scratch.resolve("internal/Android/data/one.ndash/files"));
+            Files.setPosixFilePermissions(port1, PosixFilePermissions.fromString("r-x------"));
+            try {
+                if (!Files.isWritable(port1)) {
+                    try {
+                        usb.save(REPORT);
+                        throw new AssertionError("app must not write to a protected USB root");
+                    } catch (IOException expected) {
+                        require(expected.getMessage().contains("USB file creation failed (permission denied)"),
+                                "distinguish USB create permission failure from readback failure");
+                    }
+                    try {
+                        usb.save(REPORT, () -> new File[]{internal.toFile()});
+                        throw new AssertionError("an internal app-specific path is not USB");
+                    } catch (GearUsbExport.Failure expected) {
+                        require(expected.getMessage().contains("permission denied"), "USB permission refusal");
+                    }
+                    String name = usb.save(REPORT, () -> new File[]{null, internal.toFile(), scoped.toFile()});
+                    require(name.startsWith("Android/data/one.ndash/files/NDash-gear-feedback-"), "tell owner where USB file really is");
+                    require(Arrays.equals(Files.readAllBytes(port1.resolve(name)), REPORT.getBytes(StandardCharsets.UTF_8)),
+                            "a mounted USB with a protected root supports an app-assigned folder and exact readback");
+                    require(internal.toFile().list().length == 0 && port1.toFile().list().length == 1,
+                            "no silent internal destination or partial file at the USB root");
+                    write(table, mount(port1, 91, "rw", "vfat") + mount(scoped.getParent(), 96, "rw", "ext4"));
+                    try {
+                        usb.save(REPORT, () -> new File[]{scoped.toFile()});
+                        throw new AssertionError("reject nested mount even with a canonical app-directory path");
+                    } catch (GearUsbExport.Unavailable nested) {
+                        require(nested.getMessage().contains("separate mount"), "explain nested-mount refusal");
+                    }
+                    require(scoped.toFile().list().length == 1, "refusing nested mounts does not create a file on them");
+                    System.out.println("PASS: protected-root fallback only to the original USB mount.");
+                } else System.out.println("SKIP: protected-root fallback; test UID can still write to the protected fixture.");
+            } finally {
+                Files.setPosixFilePermissions(port1, PosixFilePermissions.fromString("rwx------"));
+            }
         } finally {
             try (Stream<Path> paths = Files.walk(scratch)) {
                 for (Path p : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) Files.delete(p);
             }
         }
-        System.out.println("PASS: exact new USB files, no internal fallback, read-only/multiple/symlink/unmount refusals.");
+        System.out.println("PASS: exact new USB files, valid CSV names, and unmounted/read-only/ambiguous mount refusals.");
     }
 
     private static void refuses(GearUsbExport usb, String label) throws Exception {

@@ -18,7 +18,8 @@ import one.ndash.SignalHealth.State;
 final class TrackDashboard extends LinearLayout {
     private final LinearLayout upper;
     private final int upperMinimum, lowerHeight;
-    private final DashboardReadout speed, selector, oil, coolant, boost, peak;
+    private final DashboardReadout speed, oil, coolant, boost, peak;
+    private final SelectorReadout selector;
     private final GForceCard force;
     private final Tachometer tach;
 
@@ -39,8 +40,7 @@ final class TrackDashboard extends LinearLayout {
         LinearLayout primary = style.row();
         speed = new DashboardReadout(context, style, Metric.SPEED, units.get(Metric.SPEED), "SPEED", null, null,
                 wide ? 93 : sideBySide ? 64 : 54, () -> actions.metric(Metric.SPEED));
-        selector = new DashboardReadout(context, style, Metric.GEAR_SELECTOR, units.get(Metric.GEAR_SELECTOR),
-                "SELECTOR", null, "Position only", wide ? 76 : 55, () -> actions.metric(Metric.GEAR_SELECTOR));
+        selector = new SelectorReadout(context, style, false, wide ? 76 : 55, () -> actions.metric(Metric.GEAR_SELECTOR));
         style.share(primary, speed, 68, 0, -1);
         style.share(primary, selector, 32, 7, -1);
         LayoutParams rest = new LayoutParams(-1, 0, 1);
@@ -93,11 +93,11 @@ final class TrackDashboard extends LinearLayout {
     }
 
     void show(Frame frame, float peakSpeed, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
-              float selectorPosition) {
+              ConfirmedDctSelector.Readout gear) {
         tach.shiftLamp.show(shift);
         tach.show(frame.get(Metric.RPM));
         speed.show(frame.get(Metric.SPEED), false);
-        selector.show(selectorPosition, false);
+        selector.show(gear);
         boost.show(frame.get(Metric.BOOST), false);
         peak.show(peakSpeed, false);
         oil.show(temperatures.oil.display(now), temperatures.oil.state(now) == State.HELD);

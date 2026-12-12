@@ -1,4 +1,4 @@
-# Build and verify NDash 0.3.2
+# Build and verify NDash 0.3.7
 
 This is the source for the read-only NDash app (`one.ndash`). See the [README](README.md#compatibility-and-testing) for vehicle compatibility and test status. No N Glow code, retired lighting experiments, signing material, or Hyundai binaries are needed to build this tree.
 
@@ -12,14 +12,14 @@ python3 tests/test_package_compat.py
 ./scripts/build.sh
 ```
 
-The first command runs 16 JVM suites without an Android device or vehicle. The second verifies the NEMESIS filter settings and app-only descriptor. The third builds `build/NDash-0.3.2-unsigned.apk`; it does not sign or install it. The hand-written OEM declarations in `ndash/src/compile-stubs/` are compile-time only. The real optional interfaces are supplied by the head unit at runtime, not bundled into the APK.
+The first command runs 16 JVM suites without an Android device or vehicle. The second verifies the NEMESIS filter settings and app-only descriptor. The third builds `build/NDash-0.3.7-unsigned.apk`; it does not sign or install it. The hand-written OEM declarations in `ndash/src/compile-stubs/` are compile-time only. The real optional interfaces are supplied by the head unit at runtime, not bundled into the APK.
 
 ## Compare against the official APK
 
-Download `NDash-0.3.2.apk` and `NDash-0.3.2.sha256` from the [v0.3.2 release](https://github.com/MDVibeCode7/NDash/releases/tag/v0.3.2) and check that the APK matches the published checksum. Then run with Python 3:
+Download `NDash-0.3.7.apk` and `NDash-0.3.7.sha256` from the [v0.3.7 release](https://github.com/MDVibeCode7/NDash/releases/tag/v0.3.7) and check that the APK matches the published checksum. Then run with Python 3:
 
 ```sh
-python3 scripts/verify-apk.py build/NDash-0.3.2-unsigned.apk /path/to/NDash-0.3.2.apk
+python3 scripts/verify-apk.py build/NDash-0.3.7-unsigned.apk /path/to/NDash-0.3.7.apk
 ```
 
 This compares the compiled manifest, DEX code, and resources byte-for-byte. It does not compare the APK signature or ZIP container metadata. Keep using the official signed APK or USB installer for normal installs and upgrades. Re-signing with a different key cannot replace the official APK in place.
@@ -27,8 +27,8 @@ This compares the compiled manifest, DEX code, and resources byte-for-byte. It d
 ## Package an already signed APK
 
 ```sh
-./scripts/package.sh /path/to/signed/NDash-0.3.2.apk
-python3 tests/test_package_compat.py build/bundles/one.ndash-0.3.2-nemesis-package.zip
+./scripts/package.sh /path/to/signed/NDash-0.3.7.apk
+python3 tests/test_package_compat.py build/bundles/one.ndash-0.3.7-nemesis-package.zip
 ```
 
 The packager checks the app ID, version, launch activity, and API 19 signature. It writes the inner NEMESIS package, USB bundle, APK, and SHA-256 manifest under `build/bundles/`; it does not access a signing key. This packages the app for an already configured NEMESIS head unit and does not install or modify firmware.

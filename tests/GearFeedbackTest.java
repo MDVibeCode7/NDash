@@ -1,7 +1,9 @@
 package one.ndash;
 
 import static one.ndash.NDashSettingsTest.require;
+import one.ndash.ConfirmedDctSelector.ProfileEvent;
 import one.ndash.GearFeedback.End;
+import one.ndash.GearFeedback.ModeScope;
 import one.ndash.GearFeedback.Transmission;
 
 final class GearFeedbackTest {
@@ -36,7 +38,7 @@ final class GearFeedbackTest {
         cap.stop(1600, End.USER);
         String report = cap.text();
         require(!cap.active() && report != null, "explicit stop freezes report");
-        require(report.startsWith("NDash gear feedback v1\napp_version=0.3.2\n") && report.contains("transmission=dct\n")
+        require(report.startsWith("NDash gear feedback v1\napp_version=0.3.7\n") && report.contains("transmission=dct\n")
                 && report.contains("oem_gear_decode=matched\n"), "versioned technical header");
         require(report.contains("duration_ms=600\n") && report.contains("stop=user\n") && report.contains("packets=3\n"), "bounded counts and elapsed time");
         require(report.contains("gear,100,41,8,255,0,1,1,2,4,5,6,7,91,8,1,1\n"), "one allowlisted packet with provenance fields");
@@ -71,10 +73,16 @@ final class GearFeedbackTest {
                 .filter(line -> line.startsWith("poll,")).findFirst().orElse("");
         String[] cells = extraRow.split(",", -1);
         require(expanded.text().contains("scope=expanded\n") && expanded.text().contains("boost_psi_x1000")
-                && cells.length == 18 && cells[7].equals("11250") && cells[8].equals("90000") && cells[17].equals("83000")
-                && java.util.Arrays.stream(cells, 9, 17).allMatch(String::isEmpty),
+                && cells.length == 24 && cells[7].equals("11250") && cells[8].equals("90000") && cells[17].equals("83000")
+                && java.util.Arrays.stream(cells, 9, 17).allMatch(String::isEmpty)
+                && java.util.Arrays.stream(cells, 18, 24).allMatch(String::isEmpty),
                 "explicit expanded mode includes allowlisted values and leaves unobserved channels blank");
         require(!report.contains("boost_psi_x1000"), "standard capture excludes expanded fields");
+        modeDiagnostics();
+        modeCaptureDoesNotCarryOver();
+        lateModeCannotCrossCaptureReplacement();
+        modeBelongsToOneAcceptedProfile();
+        modeExpiresWithCapture();
         GearFeedback shortForm = new GearFeedback();
         shortForm.start(Transmission.MANUAL, PRODUCT, BUILD, 500);
         byte[] shortPacket = java.util.Arrays.copyOf(sample(), 19);
@@ -84,7 +92,152 @@ final class GearFeedbackTest {
         shortForm.stop(520, End.USER);
         require(shortForm.text().contains("gear,10,19,6,255,3,1,1,2,4,5,6,7,,,,\n"),
                 "trace the stock 19-byte manual inputs at the shorter layout's offsets, without inventing flags or temperature");
-        System.out.println("PASS: opt-in, safe firmware metadata, minimized fields, stale/no-data, stop, expiry, cap and discard.");
+        System.out.println("PASS: opted-in gear reports, capture-scoped mode, stale/no-data, stop, expiry, cap and discard.");
+    }
+
+    private static void modeDiagnostics() {
+        ConfirmedDctSelector probe = new ConfirmedDctSelector(true);
+        GearFeedback cap = new GearFeedback();
+        require(cap.modeScope(1) == null, "no mode read before consent");
+        cap.start(Transmission.DCT, PRODUCT, BUILD, 2, true);
+        require(cap.modeScope(1) == null, "no mode read timestamped before this capture");
+        cap.recordMode(cap.modeScope(10), probe.acceptProfile(1, new byte[16], 10), 3);
+        probe.accept(new byte[41], 11);
+        require(probe.observePark(12), "independent Park even without the mode profile mask");
+        byte[] m1 = sample();
+        m1[13] = 1;
+        probe.accept(m1, 14);
+        ConfirmedDctSelector.Diagnostic diag = probe.diagnostic(20, Float.NaN, false, false);
+        cap.poll(20, 0, 0, 12, 1500, 1, null, diag);
+        cap.stop(30, End.USER);
+        require(cap.text().contains(",drive_mode_raw,drive_profile_mask,drive_profile_age_ms,gear_callback_age_ms,dct_qualification,dct_readout\n")
+                && cap.text().contains(",3,0,10,6,CONFIRMED_PARK,M1\n"), "aligned expanded diagnostics show raw mode, availability, input age and automatic output");
+        require(probe.diagnostic(514, Float.NaN, false, false).readout == ConfirmedDctSelector.Readout.UNAVAILABLE,
+                "diagnostic readout follows live expiry, not a held gear");
+        require(new ConfirmedDctSelector(false).diagnostic(20, Float.NaN, false, false) == null,
+                "no decoded diagnostic on unsupported firmware");
+        cap.discard();
+        cap.start(Transmission.DCT, "different_product", BUILD, 2, true);
+        require(cap.modeScope(10) == null, "no mode read on unmatched expanded firmware");
+        cap.poll(20, 0, 0, 12, 1500, 1, null, diag);
+        cap.stop(30, End.USER);
+        require(!cap.text().contains("CONFIRMED_PARK,M1") && cap.text().contains("oem_gear_decode=length_only\n"),
+                "writer excludes decoded diagnostic outside known firmware");
+        cap.discard();
+        cap.start(Transmission.DCT, PRODUCT, BUILD, 2, false);
+        require(cap.modeScope(10) == null, "no mode read in a gear-only capture");
+        cap.poll(20, 0, 0, 12, 1500, 1, null, diag);
+        cap.stop(30, End.USER);
+        require(!cap.text().contains("drive_mode_raw") && !cap.text().contains("CONFIRMED_PARK,M1"),
+                "gear-only export omits mode and diagnostic columns");
+    }
+
+    private static void modeCaptureDoesNotCarryOver() {
+        ConfirmedDctSelector probe = new ConfirmedDctSelector(true);
+        GearFeedback cap = new GearFeedback();
+        require(cap.start(Transmission.DCT, PRODUCT, BUILD, 1000, true), "start capture A");
+        ModeScope scope = cap.modeScope(1100);
+        ProfileEvent profile = probe.acceptProfile(1, new byte[16], 1100);
+        cap.recordMode(scope, profile, 42);
+        pollMode(cap, probe, 1120);
+        cap.stop(1130, End.USER);
+        String reportA = cap.text();
+        require(pollAt(reportA, 120)[18].equals("42"), "capture A includes its own mode");
+        cap.recordMode(scope, profile, 99);
+        require(cap.modeScope(1130) == null && reportA.equals(cap.text()), "stopped capture cannot be updated by a callback");
+        cap.discard();
+        require(cap.start(Transmission.DCT, PRODUCT, BUILD, 1500, true), "start capture B in the same receive session");
+        pollMode(cap, probe, 1510);
+        cap.stop(1520, End.USER);
+        String[] firstB = pollAt(cap.text(), 10);
+        require(firstB[18].isEmpty() && firstB[19].equals("0") && firstB[20].equals("410"),
+                "capture B starts with empty raw mode but retains independent profile mask and age");
+    }
+
+    private static void lateModeCannotCrossCaptureReplacement() {
+        ConfirmedDctSelector probe = new ConfirmedDctSelector(true);
+        GearFeedback cap = new GearFeedback();
+        require(cap.start(Transmission.DCT, PRODUCT, BUILD, 10, true), "start old capture");
+        ModeScope oldScope = cap.modeScope(20);
+        cap.discard();
+        require(cap.start(Transmission.DCT, PRODUCT, BUILD, 20, true), "start replacement in the callback's millisecond");
+        ModeScope newScope = cap.modeScope(20);
+        require(oldScope != null && newScope != null && oldScope != newScope, "replacement gets distinct consent");
+        ProfileEvent late = probe.acceptProfile(1, new byte[16], 20);
+        cap.recordMode(oldScope, late, 42);
+        pollMode(cap, probe, 20);
+        cap.recordMode(newScope, probe.acceptProfile(1, new byte[16], 20), 255);
+        cap.recordMode(oldScope, late, 42); // Still cannot displace the replacement's valid sample.
+        pollMode(cap, probe, 270);
+        cap.stop(280, End.USER);
+        String[] lateRow = pollAt(cap.text(), 0), newRow = pollAt(cap.text(), 250);
+        require(lateRow[18].isEmpty() && lateRow[19].equals("0") && lateRow[20].equals("0"),
+                "late raw mode is rejected even at the start timestamp; valid profile remains independent");
+        require(newRow[18].equals("255") && newRow[19].equals("0") && newRow[20].equals("250"),
+                "replacement can record its own valid new raw mode");
+    }
+
+    private static void modeBelongsToOneAcceptedProfile() {
+        ConfirmedDctSelector probe = new ConfirmedDctSelector(true);
+        GearFeedback cap = new GearFeedback();
+        cap.start(Transmission.DCT, PRODUCT, BUILD, 0, true);
+        ModeScope scope = cap.modeScope(20);
+        byte[] bits = new byte[16];
+        java.util.Arrays.fill(bits, 12, 16, (byte) 1);
+        cap.recordMode(scope, probe.acceptProfile(1, bits, 20), 0);
+        byte[] invalidBits = bits.clone();
+        invalidBits[15] = 3;
+        for (ProfileEvent rejected : new ProfileEvent[] {probe.acceptProfile(0, bits, 20),
+                probe.acceptProfile(1, null, 20), probe.acceptProfile(1, new byte[15], 20),
+                probe.acceptProfile(1, invalidBits, 20), probe.acceptProfile(1, bits, 19)}) {
+            require(rejected == null, "invalid or out-of-order callback is not an accepted profile event");
+            cap.recordMode(scope, rejected, 29);
+        }
+        pollMode(cap, probe, 20);
+        probe.acceptProfile(1, bits, 20); // Same time and mask, no raw value read for this event.
+        pollMode(cap, probe, 270);
+        cap.recordMode(scope, probe.acceptProfile(1, bits, 500), 256);
+        pollMode(cap, probe, 520);
+        cap.stop(530, End.USER);
+        String[] accepted = pollAt(cap.text(), 20), missing = pollAt(cap.text(), 270), invalid = pollAt(cap.text(), 520);
+        require(accepted[18].equals("0") && accepted[19].equals("15") && accepted[20].equals("0"),
+                "invalid callbacks do not replace the last accepted raw mode, including valid raw zero");
+        require(missing[18].isEmpty() && missing[19].equals("15") && missing[20].equals("250"),
+                "a different callback with the same timestamp and mask cannot inherit the raw code");
+        require(invalid[18].isEmpty() && invalid[19].equals("15") && invalid[20].equals("20")
+                        && invalid[22].equals("FACTORY_PROFILE"),
+                "an unavailable raw byte cannot disqualify the accepted profile");
+    }
+
+    private static void modeExpiresWithCapture() {
+        ConfirmedDctSelector probe = new ConfirmedDctSelector(true);
+        GearFeedback cap = new GearFeedback();
+        long limit = GearFeedback.DURATION_MS;
+        cap.start(Transmission.DCT, PRODUCT, BUILD, 0, true);
+        ModeScope scope = cap.modeScope(limit - 1);
+        cap.recordMode(scope, probe.acceptProfile(1, new byte[16], limit - 1), 42);
+        pollMode(cap, probe, limit - 1);
+        cap.recordMode(scope, probe.acceptProfile(1, new byte[16], limit), 43);
+        require(!cap.active() && cap.modeScope(limit) == null && cap.text().contains("stop=time_limit\n")
+                        && pollAt(cap.text(), limit - 1)[18].equals("42"),
+                "in-flight mode read is rejected at the exact capture expiry boundary");
+        cap.discard();
+        require(cap.start(Transmission.DCT, PRODUCT, BUILD, limit, true), "new capture after expiry");
+        pollMode(cap, probe, limit);
+        cap.stop(limit, End.USER);
+        require(pollAt(cap.text(), 0)[18].isEmpty(), "no raw mode survives expiry and restart");
+    }
+
+    private static void pollMode(GearFeedback cap, ConfirmedDctSelector probe, long now) {
+        cap.poll(now, 0, 0, 12, 1500, 1, null, probe.diagnostic(now, Float.NaN, false, false));
+    }
+
+    private static String[] pollAt(String report, long elapsed) {
+        String prefix = "poll," + elapsed + ",";
+        for (String line : report.split("\n")) {
+            if (line.startsWith(prefix)) return line.split(",", -1);
+        }
+        throw new AssertionError("missing poll at " + elapsed + " ms");
     }
 
     private static void recordsOrdinaryDrive() {
@@ -128,7 +281,7 @@ final class GearFeedbackTest {
                 && report.length() < 2 * 1024 * 1024, "full expanded report stays bounded and retains late polls");
         GearFeedback.Preview preview = new GearFeedback.Preview(report);
         StringBuilder reconstructed = new StringBuilder();
-        require(preview.size() > 1 && !GearFeedback.canShare(report), "large report uses pages and stays out of the share Intent");
+        require(preview.size() > 1, "large report is reviewed in pages");
         for (int i = 0; i < preview.size(); i++) {
             String page = preview.page(i);
             require(page.length() <= 4096 && page.endsWith("\n"), "review page is bounded and breaks at a complete line");

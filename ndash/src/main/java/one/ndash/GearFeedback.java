@@ -8,6 +8,7 @@ import one.ndash.PerformanceTelemetry.Metric;
 
 /** A bounded, local, opt-in drive report. No I/O, wall clock, or raw frame storage. */
 final class GearFeedback {
+    static final String HEADER = "NDash gear feedback v1\n";
     static final int DURATION_MINUTES = 20;
     static final long DURATION_MS = 60_000L * DURATION_MINUTES;
     private static final long GEAR_STEP_MS = 125;
@@ -18,8 +19,9 @@ final class GearFeedback {
     private static final Metric[] EXTRA_FIELDS = {Metric.BOOST, Metric.OIL_TEMP, Metric.COOLANT_TEMP, Metric.PEDAL_INPUT,
             Metric.BRAKE_INPUT, Metric.STEERING_ANGLE, Metric.G_LONGITUDINAL, Metric.G_LATERAL, Metric.POWER,
             Metric.TORQUE, Metric.BATTERY_CHARGE};
-    private static final String EXTRA_COLUMNS = ",boost_psi_x1000,oil_c_x1000,coolant_c_x1000,pedal_raw_x1000,brake_raw_x1000,"
-            + "steering_deg_x1000,g_long_x1000,g_lat_x1000,power_hp_x1000,torque_lbft_x1000,battery_soc_pct_x1000";
+    private static final String EXTRA_COLUMNS = ",boost_psi_x1000,oil_c_x1000,coolant_c_x1000,pedal_raw_x1000,brake_raw_x1000,steering_deg_x1000,"
+            + "g_long_x1000,g_lat_x1000,power_hp_x1000,torque_lbft_x1000,battery_soc_pct_x1000,"
+            + "drive_mode_raw,drive_profile_mask,drive_profile_age_ms,gear_callback_age_ms,dct_qualification,dct_readout";
     enum Transmission {
         DCT("dct"), MANUAL("manual"), UNSPECIFIED("unspecified");
         final String id;
@@ -30,6 +32,9 @@ final class GearFeedback {
         final String id;
         End(String id) { this.id = id; }
     }
+    /** A callback may return a raw code only to the capture that authorized the read. */
+    static final class ModeScope { private ModeScope() {} }
+
     private volatile boolean capturing;
     private long started, lastPacket, lastGearAt, lastPoll;
     private int packets, rows;
@@ -37,14 +42,34 @@ final class GearFeedback {
     private Transmission transmission;
     private boolean decodeGear;
     private boolean expanded;
+    private ModeScope modeScope;
+    private ConfirmedDctSelector.ProfileEvent modeProfile;
+    private int modeRaw = -1;
     private StringBuilder body;
 
     boolean active() { return capturing; }
     synchronized boolean expanded() { return capturing && expanded; }
     synchronized String text() { return finished; }
 
-    // Keep large reports out of Android's shared Intent transaction buffer.
-    static boolean canShare(String report) { return report != null && report.length() <= 48 * 1024; }
+    synchronized ModeScope modeScope(long now) {
+        return modeScope != null && inside(now) ? modeScope : null;
+    }
+
+    synchronized void recordMode(ModeScope scope, ConfirmedDctSelector.ProfileEvent profile, int raw) {
+        if (scope == null || scope != modeScope || profile == null || !inside(profile.observedAt)) return;
+        modeRaw = raw >= 0 && raw <= 255 ? raw : -1;
+        modeProfile = modeRaw >= 0 ? profile : null;
+    }
+
+    private void clearMode() {
+        modeScope = null;
+        modeProfile = null;
+        modeRaw = -1;
+    }
+
+    synchronized void restore(String report) {
+        if (!capturing && finished == null) finished = report;
+    }
 
     static final class Preview {
         private static final int PAGE_CHARS = 4096;
@@ -83,6 +108,7 @@ final class GearFeedback {
         this.product = firmwareToken(product);
         this.build = firmwareToken(build);
         decodeGear = ConfirmedDctSelector.matchesFirmware(this.product, this.build);
+        modeScope = expanded && decodeGear ? new ModeScope() : null;
         finished = lastGear = null;
         body = new StringBuilder(2048);
         capturing = true;
@@ -113,11 +139,16 @@ final class GearFeedback {
         if (reserve(now)) body.append("gear,").append(now - started).append(',').append(sample).append('\n');
     }
 
-    synchronized void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge) {
-        poll(now, rawSelector, rawPark, kmh, rpm, rpmAge, null);
+    void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge) {
+        poll(now, rawSelector, rawPark, kmh, rpm, rpmAge, null, null);
     }
 
-    synchronized void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge, Frame extra) {
+    void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge, Frame extra) {
+        poll(now, rawSelector, rawPark, kmh, rpm, rpmAge, extra, null);
+    }
+
+    synchronized void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge, Frame extra,
+                           ConfirmedDctSelector.Diagnostic diagnostic) {
         if (!inside(now) || (lastPoll >= 0 && now - lastPoll < POLL_STEP_MS)) return;
         lastPoll = now;
         if (!reserve(now)) return;
@@ -138,6 +169,15 @@ final class GearFeedback {
                 float v = extra == null ? Float.NaN : extra.get(channel);
                 if (!Float.isNaN(v) && !Float.isInfinite(v)) body.append(Math.round(v * 1000));
             }
+            if (!decodeGear || diagnostic == null) body.append(",,,,,,");
+            else {
+                // Timestamp equality is not enough: each callback has its own profile identity.
+                appendKnown(body, modeProfile != null && modeProfile == diagnostic.profile ? modeRaw : -1);
+                appendKnown(body, diagnostic.profile == null ? -1 : diagnostic.profile.mask);
+                appendKnown(body, diagnostic.profileAgeMs);
+                appendKnown(body, diagnostic.callbackAgeMs);
+                body.append(',').append(diagnostic.qualification.name()).append(',').append(diagnostic.readout.label);
+            }
         }
         body.append('\n');
     }
@@ -147,25 +187,33 @@ final class GearFeedback {
     synchronized void stop(long now, End reason) {
         if (!capturing) return;
         long elapsed = Math.max(0, Math.min(DURATION_MS, now - started));
-        finished = "NDash gear feedback v1\napp_version=0.3.2\nproduct=" + product + "\nfirmware=" + build
+        finished = HEADER + "app_version=0.3.7\nproduct=" + product + "\nfirmware=" + build
                 + "\ntransmission=" + transmission.id + "\nscope=" + (expanded ? "expanded" : "gear")
                 + "\noem_gear_decode=" + (decodeGear ? "matched" : "length_only")
                 + "\nduration_ms=" + elapsed + "\nstop=" + reason.id + "\npackets=" + packets + "\nrows=" + rows
                 + "\n# Elapsed times are local observations, not sensor timestamps. Empty fields are unavailable.\n"
                 + "# Gear/temperature codes and estimated values are not calibration data.\n"
+                + (expanded ? "# Mode fields are the last accepted profile callback and its age, not a named drive mode.\n" : "")
                 + "# gear,elapsed_ms,bytes,sel,scu,ems_current,reverse,tcu_target,tcu_alternate,tcu_drive_warning_raw,ems_up,ems_down,ems_desired,at_word_raw,gear_type,target_confirm,at_word_below_sentinel\n"
                 + "# poll,elapsed_ms,hscan_selector_raw,park_raw,speed_kmh_x10,rpm,rpm_age_ms"
                 + (expanded ? EXTRA_COLUMNS : "") + "\n"
                 + body;
         body = null;
         lastGear = null;
+        clearMode();
         capturing = false;
+    }
+
+    private static void appendKnown(StringBuilder out, long value) {
+        out.append(',');
+        if (value >= 0) out.append(value);
     }
 
     synchronized void discard() {
         capturing = false;
         body = null;
         lastGear = null;
+        clearMode();
         finished = null;
     }
 

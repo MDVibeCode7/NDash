@@ -26,8 +26,6 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -55,9 +53,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private static final String HOME_LAYOUT = "home.layout.v1";
     private static final String SHIFT_LIGHT = "shift.light.v1";
     private static final String SHIFT_MODE = "shift.pattern.v1";
-    private static final int EXPORT_CSV = 721;
     private static final int IMPORT_REFERENCE = 722;
-    private static final int EXPORT_GEAR_REPORT = 723;
+    // Serialize load, save and discard across Activity recreation, not on the telemetry thread.
+    private static final ExecutorService REPORT_FILES = Executors.newSingleThreadExecutor();
 
     private static final long MAX_REFERENCE_SHIFT_MS = SessionLog.MAX_DURATION_MS;
     private static final Metric[] RUN_CHANNELS = {Metric.SPEED, Metric.RPM, Metric.BOOST, Metric.G_LONGITUDINAL, Metric.G_LATERAL};
@@ -91,6 +89,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private GearFeedback.Preview gearPreview;
     private int gearPreviewPage;
     private String gearNotice = "";
+    private GearReportStore gearStore;
+    private boolean gearLoading = true, gearWriting, gearStored;
+    private String gearStoreError = "";
     private GearFeedback.Transmission feedbackType = GearFeedback.Transmission.UNSPECIFIED;
     private boolean refreshPending;
     private long openedAt;
@@ -125,10 +126,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private SessionLog.Data traceA, traceB;
     private Metric runChannel = Metric.SPEED;
     private String runsNotice = "";
-    private String pendingExport;
-    private boolean pendingRunExport;
     private String pendingReference;
-    private String pendingGearReport;
     private boolean documentBusy;
     private SessionLog.Entry boostSession;
     private SessionLog.Data boostTrace, referenceTrace;
@@ -206,24 +204,22 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         for (Metric metric : Metric.values()) units.set(metric, preferences.getString(unitKey(metric), ""));
         directory = new File(getFilesDir(), "sessions");
         runsDirectory = new File(getFilesDir(), "runs");
+        gearStore = new GearReportStore(getFilesDir());
         openedAt = SystemClock.elapsedRealtime();
         engine = new FactoryNModeFeed(this, ui, this::requestRefresh, gearFeedback);
         car = new FactoryTelemetryFeed(this, ui, this::onFactoryReading);
         if (state != null) {
             int dashboardIndex = state.getInt("dashboardIndex");
             if (dashboardIndex >= 0 && dashboardIndex < DASHBOARDS.length) dashboard = DASHBOARDS[dashboardIndex];
-            pendingExport = state.getString("pendingExport");
-            pendingRunExport = state.getBoolean("pendingRunExport");
             pendingReference = state.getString("pendingReference");
         }
+        loadGearReport();
         render();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("dashboardIndex", dashboard.ordinal());
-        state.putString("pendingExport", pendingExport);
-        state.putBoolean("pendingRunExport", pendingRunExport);
         state.putString("pendingReference", pendingReference);
     }
 
@@ -232,6 +228,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         foreground = true;
         immersive();
         reconnect();
+        refreshGearTools(); // Report storage can finish while this page is paused.
         ui.post(sample);
     }
 
@@ -248,6 +245,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     @Override protected void onPause() {
         foreground = false;
         gearFeedback.stop(SystemClock.elapsedRealtime(), GearFeedback.End.BACKGROUND);
+        storeFinishedGearReport();
         shiftPattern.reset();
         if (shiftPreview != null) shiftPreview.stop();
         vsync.removeFrameCallback(updateRequested);
@@ -335,8 +333,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         if (page != Page.DASH) return;
         Frame values = readFrame(now);
         openingPeaks.add(now - openedAt, values);
-        float selector = live == null && track == null ? Float.NaN : mainSelector(now);
-        boolean hasReadings = values.hasReadings() || !Float.isNaN(selector);
+        ConfirmedDctSelector.Readout selector = live == null && track == null
+                ? ConfirmedDctSelector.Readout.UNAVAILABLE : mainSelector(now);
+        boolean hasReadings = values.hasReadings() || selector != ConfirmedDctSelector.Readout.UNAVAILABLE;
         if (!hasReadings) {
             String state = carStatus == FactoryTelemetryFeed.Status.CHECKING ? "○  CONNECTING" : "○  NO VEHICLE DATA";
             if (!TextUtils.equals(connection.getText(), state)) connection.setText(state);
@@ -676,11 +675,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             Button view = style.button("Review", v -> reviewRuns(entry, null));
             view.setEnabled(!loading);
             style.beside(row, view, 6);
-            Button export = style.button("Export CSV", v -> exportCsv(entry.id, true,
-                    "NDash-" + entry.target.label.replace('–', '-').replace('/', '-').replace(' ', '-').replace("km-h", "kmh")
-                            + "-" + entry.elapsedMs + "ms-" + entry.startedAt + ".csv"));
-            export.setContentDescription("Export " + runTitle(entry));
-            export.setEnabled(!loading);
+            Button export = style.button("Export CSV to USB", v -> exportCsv(entry.id, true, "NDash-run-" + entry.startedAt + ".csv"));
+            export.setContentDescription("Export " + runTitle(entry) + " CSV to USB");
+            export.setEnabled(!loading && !documentBusy);
             style.beside(row, export, 6);
             Button remove = style.button("Delete", v -> confirmDeleteRun(entry));
             remove.setEnabled(!loading);
@@ -766,27 +763,38 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                 + "  ·  Finish " + units.get(Metric.SPEED).displayWithUnit(entry.finishKmh);
     }
 
-    private boolean canChooseDocument() {
-        if (!foreground || documentBusy || pendingExport != null || pendingReference != null || pendingGearReport != null) return false;
-        if (recorder != null) { toast("Stop and save the active log before opening the file picker."); return false; }
-        if (acceleration.speedAt(SystemClock.elapsedRealtime()) > 0.5f) {
-            toast("Park before opening the file picker.");
+    private boolean canUseSavedFiles(String action, boolean keepLastMotion) {
+        if (!foreground || documentBusy || pendingReference != null) return false;
+        if (recorder != null) { toast("Stop and save the active log before " + action + "."); return false; }
+        if ((keepLastMotion && gearLastMoving) || acceleration.speedAt(SystemClock.elapsedRealtime()) > 0.5f) {
+            toast("Park before " + action + ".");
             return false;
         }
         return true;
     }
 
     private void exportCsv(String id, boolean run, String name) {
-        if (!canChooseDocument()) return;
-        pendingExport = id;
-        pendingRunExport = run;
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("text/csv").putExtra(Intent.EXTRA_TITLE, name);
-        if (!chooseDocument(intent, EXPORT_CSV)) pendingExport = null;
+        if (!canUseSavedFiles("exporting CSV to USB", true)) return;
+        documentBusy = true;
+        displayDocumentNotice("Saving CSV to USB… Leave the drive inserted.");
+        files.execute(() -> {
+            String notice;
+            try {
+                SessionLog.Data trace = exportTrace(id, run);
+                if (trace.size() == 0) notice = "No complete samples to export. The original log is unchanged.";
+                else notice = usbSavedNotice(gearUsb.saveCsv(name, trace, () -> getExternalFilesDirs(null)));
+            } catch (GearUsbExport.Unavailable | GearUsbExport.Failure failure) {
+                notice = failure.getMessage() + " The original log is unchanged.";
+            } catch (IOException | RuntimeException failure) {
+                notice = "Could not export CSV to USB. The original log is unchanged.";
+            }
+            final String result = notice;
+            ui.post(() -> documentNotice(result));
+        });
     }
 
     private void chooseReference(SessionLog.Entry entry) {
-        if (!canChooseDocument()) return;
+        if (!canUseSavedFiles("opening the file picker", false)) return;
         pendingReference = entry.id;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         if (!chooseDocument(intent, IMPORT_REFERENCE)) pendingReference = null;
@@ -804,11 +812,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == EXPORT_GEAR_REPORT) { saveChosenGearReport(result, data); return; }
-        if (request != EXPORT_CSV && request != IMPORT_REFERENCE) return;
-        String id = request == EXPORT_CSV ? pendingExport : pendingReference;
-        boolean run = pendingRunExport;
-        if (request == EXPORT_CSV) pendingExport = null; else pendingReference = null;
+        if (request != IMPORT_REFERENCE) return;
+        String id = pendingReference;
+        pendingReference = null;
         if (id == null || result != RESULT_OK || data == null || documentBusy) return;
         Uri uri = data.getData();
         if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
@@ -816,8 +822,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             return;
         }
         documentBusy = true;
-        if (request == EXPORT_CSV) writeExport(uri, id, run);
-        else readReference(uri, id);
+        readReference(uri, id);
     }
 
     private SessionLog.Entry findSession(String id) throws IOException {
@@ -831,22 +836,6 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             if (entry.id.equals(id)) return RunHistory.read(runsDirectory, entry);
         }
         throw new IOException("Selected run is no longer available");
-    }
-
-    private void writeExport(Uri uri, String id, boolean run) {
-        files.execute(() -> {
-            try {
-                SessionLog.Data trace = exportTrace(id, run);
-                if (trace.size() == 0) throw new IOException("No complete samples");
-                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
-                    if (out == null) throw new IOException("Destination cannot be opened");
-                    SessionLog.exportCsv(trace, out);
-                }
-                ui.post(() -> documentNotice("CSV exported."));
-            } catch (IOException | RuntimeException failure) {
-                ui.post(() -> documentNotice("Export failed. The original log is unchanged."));
-            }
-        });
     }
 
     private void readReference(Uri uri, String id) {
@@ -875,10 +864,18 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void documentNotice(String notice) {
         documentBusy = false;
+        displayDocumentNotice(notice);
+    }
+
+    private void displayDocumentNotice(String notice) {
         if (isDestroyed()) return;
         if (page == Page.LOGS) { logNotice = notice; render(); }
         else if (page == Page.RUNS) { runsNotice = notice; render(); }
         else toast(notice);
+    }
+
+    private static String usbSavedNotice(String relativePath) {
+        return "Saved to USB: " + relativePath + "\nSafely eject the drive before unplugging.";
     }
 
     private void showBoostCheck(LinearLayout body) {
@@ -1149,8 +1146,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             Button delete = style.button("Delete", v -> confirmDelete(entry));
             delete.setEnabled(!loading);
             style.beside(line, view, 5);
-            Button export = style.button("Export CSV", v -> exportCsv(entry.id, false, "NDash-drive-" + entry.startedAt + ".csv"));
-            export.setEnabled(!loading);
+            Button export = style.button("Export CSV to USB", v -> exportCsv(entry.id, false, "NDash-drive-" + entry.startedAt + ".csv"));
+            export.setEnabled(!loading && !documentBusy);
             style.beside(line, export, 5);
             Button reference = style.button("Boost check", v -> chooseReference(entry));
             reference.setEnabled(!loading);
@@ -1323,11 +1320,15 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void openSignals(Page back) { signalsBack = back; move(Page.SIGNALS); }
 
-    private float mainSelector(long now) {
+    private float freshLegacySelector(long now) {
         float legacy = hscan.get(Metric.GEAR_SELECTOR);
-        boolean fresh = carStatus == FactoryTelemetryFeed.Status.LIVE && SignalHealth.state(legacy,
-                polledHealth.last(Metric.GEAR_SELECTOR), now, SignalPanel.POLL_AGE_MS) == SignalHealth.State.LIVE;
-        return engine.displaySelector(now, legacy, fresh, factoryParkConfirmed(now));
+        return carStatus == FactoryTelemetryFeed.Status.LIVE && SignalHealth.state(legacy,
+                polledHealth.last(Metric.GEAR_SELECTOR), now, SignalPanel.POLL_AGE_MS) == SignalHealth.State.LIVE
+                ? legacy : Float.NaN;
+    }
+
+    private ConfirmedDctSelector.Readout mainSelector(long now) {
+        return engine.displaySelector(now, freshLegacySelector(now), factoryParkConfirmed(now));
     }
 
     private boolean factoryParkConfirmed(long now) {
@@ -1350,8 +1351,10 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             if (SignalHealth.state(speed, polledHealth.last(Metric.SPEED), now,
                     ConfirmedDctSelector.DISPLAY_AGE_MS) != SignalHealth.State.LIVE) speed = Float.NaN;
             Frame extra = gearFeedback.expanded() ? (details == null ? engine.readings(now) : current) : null;
-            engine.sampleFeedback(now, rawSelector, rawPark, speed, extra);
+            engine.sampleFeedback(now, rawSelector, rawPark, speed, extra,
+                    extra == null ? Float.NaN : freshLegacySelector(now), extra != null && factoryParkConfirmed(now));
         }
+        if (!gearFeedback.active()) storeFinishedGearReport();
         if (page == Page.GEAR_TOOLS && feedbackShownActive != gearFeedback.active()) render();
         if (gearCaptureBadge != null) {
             int visibility = gearFeedback.active() ? View.VISIBLE : View.GONE;
@@ -1367,7 +1370,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     /** Block known motion until a new stopped sample; missing speed does not prove Park. */
     private boolean gearControlsAllowed() {
-        if (!foreground || documentBusy || pendingGearReport != null) return false;
+        if (!foreground || documentBusy) return false;
         if (gearLastMoving) {
             toast("Safely park before using gear report controls.");
             return false;
@@ -1376,22 +1379,30 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private void showGearTools(LinearLayout body) {
-        section(body, "DCT SELECTOR", "Automatically detects the supported DCT. Shows P/R/N/D, not a gear number.");
-        dctStatus = style.label(engine.selectorDetection().caption, 16, theme.text);
+        section(body, "DCT SELECTOR", "Automatically detects the supported DCT and shows P/R/N/D.");
+        ConfirmedDctSelector.Detection detection = engine.selectorDetection();
+        dctStatus = style.label(detection.caption, 16, theme.text);
         style.below(body, dctStatus, 5, -2);
+        if (detection != ConfirmedDctSelector.Detection.UNSUPPORTED) {
+            style.below(body, style.label("M1–M8 appear automatically with fresh supported DCT data in M mode. "
+                    + "This is the DCT target, not a measurement of engagement.", 15, theme.dim), 5, -2);
+        }
 
         section(body, "VOLUNTEER DRIVE CAPTURE", "Start and finish while safely parked. Leave NDash open during your normal drive. Nothing is uploaded automatically.");
         feedbackShownActive = gearFeedback.active();
-        if (feedbackShownActive) {
+        if (gearLoading) {
+            style.below(body, style.label("Checking for a saved volunteer report…", 16, theme.dim), 5, -2);
+        } else if (feedbackShownActive) {
             style.below(body, style.label("Capture running · Ends after " + GearFeedback.DURATION_MINUTES + " minutes or when NDash leaves the foreground.",
                     16, theme.text), 5, -2);
             style.below(body, style.button("Stop capture", v -> {
                 if (!gearControlsAllowed()) return;
                 gearFeedback.stop(SystemClock.elapsedRealtime(), GearFeedback.End.USER);
+                storeFinishedGearReport();
                 render();
             }), 5, -2);
         } else if (gearFeedback.text() != null) {
-            style.below(body, style.label("Capture stopped. Review exactly what you can save or share.", 16, theme.text), 5, -2);
+            style.below(body, style.label("Capture stopped. Review the report before saving it to USB.", 16, theme.text), 5, -2);
             style.below(body, style.button("Review report", v -> {
                 if (gearControlsAllowed()) {
                     gearPreviewPage = 0;
@@ -1399,6 +1410,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                 }
             }), 5, -2);
             style.below(body, style.button("Discard report", v -> confirmDiscardGearReport()), 5, -2);
+        } else if (!gearStoreError.isEmpty()) {
+            style.below(body, style.label(gearStoreError, 16, theme.text), 5, -2);
+            style.below(body, style.button("Discard unreadable copy", v -> confirmDiscardGearReport()), 5, -2);
         } else {
             style.below(body, style.label("Choose your transmission. Manual means a clutch-pedal car, not DCT M mode.",
                     15, theme.dim), 5, -2);
@@ -1425,16 +1439,71 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             style.below(body, style.button("Start volunteer capture", v -> confirmGearCapture()), 5, -2);
         }
         style.below(body, style.label("No VIN, serial, location, contacts, system logs, or prior drive logs. "
-                + "The in-app copy stays in memory; it is lost on restart unless you save or share it.", 15, theme.dim), 7, -2);
+                + "One finished report stays on this head unit until you discard it or remove app data.", 15, theme.dim), 7, -2);
     }
 
+    private void loadGearReport() {
+        REPORT_FILES.execute(() -> {
+            String saved = null;
+            boolean read = false;
+            try { saved = gearStore.load(); read = true; }
+            catch (IOException | RuntimeException ignored) { }
+            final String recovered = saved;
+            final boolean readable = read;
+            ui.post(() -> {
+                if (isDestroyed()) return;
+                gearFeedback.restore(recovered);
+                gearStored = recovered != null;
+                gearLoading = false;
+                if (!readable) gearStoreError = "Could not read the report stored on this head unit.";
+                refreshGearTools();
+            });
+        });
+    }
+
+    private void refreshGearTools() {
+        if (foreground && !isDestroyed() && (page == Page.GEAR_TOOLS || page == Page.GEAR_REVIEW)) render();
+    }
+
+    private void storeFinishedGearReport() {
+        if (gearLoading || gearStored || gearWriting || !gearStoreError.isEmpty()) return;
+        String report = gearFeedback.text();
+        if (report == null) return;
+        gearWriting = true;
+        REPORT_FILES.execute(() -> {
+            boolean saved = false;
+            try { gearStore.save(report); saved = true; }
+            catch (IOException | RuntimeException ignored) { }
+            final boolean verified = saved;
+            ui.post(() -> {
+                if (isDestroyed()) return;
+                gearWriting = false;
+                gearStored = verified;
+                if (!verified) gearStoreError = "Could not store a private copy. Export before closing NDash.";
+                refreshGearTools();
+            });
+        });
+    }
+
+    private boolean gearExportAllowed(String report) {
+        if (!gearControlsAllowed() || report != gearFeedback.text()) return false;
+        storeFinishedGearReport();
+        if (!gearWriting) return true;
+        showGearNotice("Wait for the private copy to finish, then retry.");
+        return false;
+    }
+
+    private String gearCopyNotice() {
+        return gearStored ? "Stored privately on this head unit." : "Report is only in memory. Do not close NDash.";
+    }
 
     private void confirmGearCapture() {
-        if (!gearControlsAllowed() || gearFeedback.active() || gearFeedback.text() != null) return;
+        if (!gearControlsAllowed() || gearLoading || !gearStoreError.isEmpty()
+                || gearFeedback.active() || gearFeedback.text() != null) return;
         String scope = "Head-unit firmware and app version, your transmission choice, elapsed time, speed, RPM, "
                 + "and allowlisted gear/temperature codes. Unsupported firmware provides packet lengths, not guessed codes.";
         if (feedbackExpanded) scope += " Expanded also includes available boost, engine temperatures, pedal, brake, steering, "
-                + "G-force, power, torque and 12V charge readings.";
+                + "G-force, power, torque, 12V charge and supported DCT mode/readout diagnostics.";
         showDialog(dialogBuilder().setTitle("Start a local volunteer capture?").setMessage(scope
                 + "\n\nStart only while safely parked. Keep NDash in front, drive normally, and don't touch the screen while moving. "
                 + "Capture stops after " + GearFeedback.DURATION_MINUTES + " minutes or on leaving NDash. Nothing is sent.")
@@ -1447,20 +1516,25 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private void showGearReview(LinearLayout body) {
         String report = gearFeedback.text();
         if (report == null) {
-            style.below(body, style.label("No finished report in this session.", 16, theme.dim), 0, -2);
+            style.below(body, style.label("No finished volunteer report.", 16, theme.dim), 0, -2);
             return;
         }
         style.below(body, style.label("Stay parked. Review the report, then insert one storage-only USB drive, not the NEMESIS installer.",
                 15, theme.dim), 0, -2);
         LinearLayout row = style.row();
         style.share(row, style.button("Save to USB", v -> saveGearReportToUsb(report)), 1, 0, -2);
-        style.share(row, style.button("Choose file location", v -> chooseGearReportFile(report)), 1, 6, -2);
-        style.below(body, row, 5, -2);
-        row = style.row();
-        if (GearFeedback.canShare(report)) style.share(row, style.button("Share report", v -> shareGearReport(report)), 1, 0, -2);
-        else style.share(row, style.label("For long reports, save the file and share it from another device.", 14, theme.dim), 1, 0, -2);
         style.share(row, style.button("Discard report", v -> confirmDiscardGearReport()), 1, 6, -2);
         style.below(body, row, 5, -2);
+        style.below(body, style.label(gearWriting ? "Storing a private copy…" : gearCopyNotice(), 15, theme.dim), 6, -2);
+        if (!gearStoreError.isEmpty()) {
+            style.below(body, style.label(gearStoreError, 15, theme.text), 5, -2);
+            style.below(body, style.button("Retry local save", v -> {
+                if (!gearExportAllowed(report)) return;
+                gearStoreError = "";
+                storeFinishedGearReport();
+                render();
+            }), 5, -2);
+        }
         gearNoticeView = style.label(gearNotice, 15, theme.text);
         gearNoticeView.setVisibility(gearNotice.isEmpty() ? View.GONE : View.VISIBLE);
         style.below(body, gearNoticeView, 6, -2);
@@ -1490,30 +1564,48 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private void confirmDiscardGearReport() {
-        if (!gearControlsAllowed()) return;
+        if (!gearControlsAllowed() || gearWriting || gearLoading) return;
         showDialog(dialogBuilder().setTitle("Discard this report?")
-                .setMessage("This clears the in-app copy. Files you already saved or shared are unaffected.")
+                .setMessage("This clears the in-app copy. Files you already saved to USB are unaffected.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Discard", (d, n) -> {
-                    if (gearControlsAllowed()) {
-                        gearFeedback.discard();
-                        gearPreview = null;
-                        gearNotice = "";
-                        move(Page.GEAR_TOOLS);
-                    }
+                    if (!gearControlsAllowed() || gearWriting) return;
+                    documentBusy = true;
+                    REPORT_FILES.execute(() -> {
+                        boolean deleted = false;
+                        try { gearStore.discard(); deleted = true; }
+                        catch (IOException | RuntimeException ignored) { }
+                        final boolean removed = deleted;
+                        ui.post(() -> {
+                            if (isDestroyed()) return;
+                            documentBusy = false;
+                            if (!removed) {
+                                if (page == Page.GEAR_REVIEW) showGearNotice("Could not discard the local report.");
+                                else if (foreground) toast("Could not discard the local report.");
+                                return;
+                            }
+                            gearFeedback.discard();
+                            gearStored = false;
+                            gearStoreError = "";
+                            gearPreview = null;
+                            gearNotice = "";
+                            if (page == Page.GEAR_REVIEW) move(Page.GEAR_TOOLS);
+                            else refreshGearTools();
+                        });
+                    });
                 }));
     }
 
     private void saveGearReportToUsb(String report) {
-        if (!gearControlsAllowed() || report != gearFeedback.text()) return;
+        if (!gearExportAllowed(report)) return;
         documentBusy = true;
+        final String localStatus = gearCopyNotice();
         showGearNotice("Saving to USB… Leave the drive inserted.");
         files.execute(() -> {
             String notice;
-            try { notice = "Saved to USB: " + gearUsb.save(report); }
+            try { notice = usbSavedNotice(gearUsb.save(report, () -> getExternalFilesDirs(null))); }
             catch (GearUsbExport.Unavailable unavailable) { notice = unavailable.getMessage(); }
-            catch (IOException | RuntimeException failure) {
-                notice = "USB save could not be verified. Your report is still here. Try Choose file location.";
-            }
+            catch (GearUsbExport.Failure failure) { notice = failure.getMessage() + " " + localStatus; }
+            catch (IOException | RuntimeException failure) { notice = "USB export did not complete. " + localStatus; }
             final String result = notice;
             ui.post(() -> finishGearSave(result));
         });
@@ -1530,58 +1622,6 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private void finishGearSave(String notice) {
         documentBusy = false;
         showGearNotice(notice);
-    }
-
-    private void chooseGearReportFile(String report) {
-        if (!gearControlsAllowed() || !canChooseDocument() || report != gearFeedback.text()) return;
-        pendingGearReport = report;
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("text/plain").putExtra(Intent.EXTRA_TITLE, "NDash-gear-feedback.txt");
-        if (!chooseDocument(intent, EXPORT_GEAR_REPORT)) {
-            pendingGearReport = null;
-            showGearNotice("File picker unavailable. Your report is still here.");
-        }
-    }
-
-    private void saveChosenGearReport(int result, Intent data) {
-        String report = pendingGearReport;
-        pendingGearReport = null;
-        if (report == null || documentBusy) return;
-        if (result != RESULT_OK || data == null || gearLastMoving) {
-            showGearNotice("No report saved. Your report is still here.");
-            return;
-        }
-        Uri uri = data.getData();
-        if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
-            toast("No document was selected.");
-            return;
-        }
-        documentBusy = true;
-        files.execute(() -> {
-            try {
-                byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
-                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
-                    if (out == null) throw new IOException("Destination cannot be opened");
-                    out.write(bytes);
-                }
-                try (InputStream in = getContentResolver().openInputStream(uri)) {
-                    if (!GearUsbExport.matches(in, bytes)) throw new IOException("Document readback differs");
-                }
-            } catch (IOException | RuntimeException failure) {
-                ui.post(() -> finishGearSave("Could not verify the selected file. Your report is still here."));
-                return;
-            }
-            ui.post(() -> finishGearSave("Volunteer report saved to the selected file."));
-        });
-    }
-
-    private void shareGearReport(String report) {
-        if (!gearControlsAllowed() || !canChooseDocument() || report != gearFeedback.text() || !GearFeedback.canShare(report)) return;
-        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_SUBJECT, "NDash volunteer gear report")
-                .putExtra(Intent.EXTRA_TEXT, report);
-        try { startActivity(Intent.createChooser(send, "Share volunteer report")); }
-        catch (ActivityNotFoundException | SecurityException unavailable) { toast("No share app found. Try Save to USB."); }
     }
 
     private void openSelectorBatteryDetails() {

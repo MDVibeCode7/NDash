@@ -39,6 +39,7 @@ final class LiveDashboard extends LinearLayout {
     private final GaugeViews.Arc tach;
     private final GaugeViews.Arc boost;
     private final ShiftLamp shiftLamp;
+    private final SelectorReadout selector;
     private View tachAction;
     private View boostAction;
     private float lastRpm = Float.POSITIVE_INFINITY;
@@ -71,8 +72,8 @@ final class LiveDashboard extends LinearLayout {
         LinearLayout main = style.column();
         LinearLayout cluster = style.row();
         style.share(cluster, tachometer(), 40, 0, -1);
-        style.share(cluster, heroNumber(Metric.GEAR_SELECTOR, "GEAR", "Selector position", low ? 64 : 82,
-                style.theme.accent), 23, 6, -1);
+        selector = new SelectorReadout(context, style, true, low ? 64 : 82, () -> actions.metric(Metric.GEAR_SELECTOR));
+        style.share(cluster, selector, 23, 6, -1);
         style.share(cluster, heroNumber(Metric.SPEED, "SPEED", null, low ? 65 : 82, style.theme.text), 37, 6, -1);
         style.below(main, cluster, 0, clusterHeight);
 
@@ -282,12 +283,12 @@ final class LiveDashboard extends LinearLayout {
     }
 
     void show(Frame frame, Timeline.Peaks peaks, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
-              float selector) {
+              ConfirmedDctSelector.Readout gear) {
         shiftLamp.show(shift);
+        selector.show(gear);
         for (Tile tile : tiles) {
             TemperatureSamples.Reading temp = temperatures.forMetric(tile.metric);
-            if (tile.metric == Metric.GEAR_SELECTOR) tile.update(selector, false);
-            else if (temp == null) tile.update(tile.peak ? peaks.high(tile.metric) : frame.get(tile.metric), false);
+            if (temp == null) tile.update(tile.peak ? peaks.high(tile.metric) : frame.get(tile.metric), false);
             else tile.update(temp.display(now), temp.state(now) == SignalHealth.State.HELD);
         }
         for (GForceCard meter : forces) meter.update(frame.get(Metric.G_LATERAL), frame.get(Metric.G_LONGITUDINAL));
