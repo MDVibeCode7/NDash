@@ -9,6 +9,9 @@ final class DashTime {
     }
 
     static String scrub(long millis) { return elapsed(millis) + "." + (Math.max(0, millis) % 1000 / 100); }
+    static String precise(long millis) {
+        return millis < 0 ? "—" : String.format(Locale.CANADA, "%02d:%02d.%03d", millis / 60000, millis / 1000 % 60, millis % 1000);
+    }
     static String seconds(long millis) {
         if (millis < 0) return "—";
         long tenths = (millis + 50) / 100;

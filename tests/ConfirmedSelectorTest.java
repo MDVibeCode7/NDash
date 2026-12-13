@@ -29,6 +29,7 @@ final class ConfirmedSelectorTest {
 
     public static void main(String[] args) {
         firmwareAndUnknown();
+        showsOnlyReceiveEvidenceOnUnverifiedFirmware();
         automaticFactoryProfile();
         automaticParkCorroboration();
         liveDisplay();
@@ -58,6 +59,21 @@ final class ConfirmedSelectorTest {
         require(show(unknown, 30, 0, true, false).equals("—"), "stopped or default zero never shows Park");
         unknown.accept(packet(5, 255), 40);
         require(unknown.detection() == WAITING && show(unknown, 40, MISSING, false, false).equals("—"), "packet shape, Drive and target alone do not detect DCT");
+    }
+
+    private static void showsOnlyReceiveEvidenceOnUnverifiedFirmware() {
+        ConfirmedDctSelector other = new ConfirmedDctSelector(false);
+        require(other.compatibilityStatus(90).contains("Waiting for factory gear data"), "diagnostic is on automatically for an unverified build");
+        other.accept(targetPacket(8, 4, 4), 100);
+        require(other.compatibilityStatus(100).contains("41 bytes") && other.compatibilityStatus(100).contains("not verified"), "report fresh callback shape without claiming a mapping");
+        require(other.dashboardReadout(100, MISSING, false, false) == Readout.UNAVAILABLE, "same-looking packet never enables speculative M4");
+        require(other.dashboardReadout(100, 3, true, false) == Readout.DRIVE, "existing factory Drive fallback still works");
+        require(other.compatibilityStatus(600).contains("No fresh factory gear data"), "metadata expires rather than implying a live bus");
+        other.accept(new byte[32], 700);
+        other.accept(new byte[41], 699);
+        require(other.compatibilityStatus(700).contains("32 bytes"), "out-of-order metadata cannot replace the latest frame shape");
+        other.accept(null, 710);
+        require(other.compatibilityStatus(710).contains("No fresh factory gear data"), "a missing packet is not a signal");
     }
 
     private static void automaticFactoryProfile() {

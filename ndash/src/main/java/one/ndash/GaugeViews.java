@@ -7,19 +7,24 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
 
+import one.ndash.DashboardTheme.RpmStripe;
+import one.ndash.DashboardTheme.SlateDial;
 import one.ndash.PerformanceTelemetry.Metric;
 import one.ndash.PerformanceTelemetry.Unit;
 
 final class GaugeViews {
     static final class Arc extends View {
         private static final int SEGMENTS = 34;
+        private static final String SLATE_RPM_END = Integer.toString((int) PerformanceTelemetry.RPM_SCALE);
         private final DashStyle style;
         private final Unit unit;
         private final boolean engine;
+        private final boolean slateEngine;
         private final float max;
         private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint digits = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF arc = new RectF();
+        private final Path stripe;
         private final String minimum;
         private final String maximum;
         private final float sp;
@@ -31,6 +36,8 @@ final class GaugeViews {
             this.style = style;
             this.unit = unit;
             this.engine = engine;
+            slateEngine = engine && style.theme.preset == DashboardTheme.N_SLATE;
+            stripe = engine && style.theme.preset == DashboardTheme.N_MODE_INSPIRED ? new Path() : null;
             max = engine ? PerformanceTelemetry.RPM_SCALE : PerformanceTelemetry.BOOST_SCALE;
             minimum = unit.display(0);
             maximum = unit.display(max);
@@ -52,7 +59,21 @@ final class GaugeViews {
             float y = engine ? getHeight() - style.dp(27) : getHeight() * 0.5f;
             float radius = engine ? Math.min(x - style.dp(13), y - style.dp(6))
                     : Math.min(x - style.dp(10), getHeight() * .43f);
+            if (slateEngine) radius /= 1.08f; // Keep the outer rim and pointer inside the original measured box.
             if (radius < style.dp(12)) return;
+            digits.setColor(style.theme.text);
+            digits.setTextSize(Math.min((engine ? 59 : 63) * sp, radius * .66f));
+            float space = radius * (engine ? 1.65f : 1.55f);
+            float reserve = Math.max(digits.measureText(value), digits.measureText(engine ? maximum : "88.8"));
+            if (reserve > space) digits.setTextSize(digits.getTextSize() * space / reserve);
+            float baseline = engine ? y - style.dp(2) : y - (digits.ascent() + digits.descent()) * .5f;
+            if (stripe != null) drawStripe(canvas, baseline, y);
+            else if (slateEngine) drawSlateDial(canvas, x, y, radius);
+            else drawDial(canvas, x, y, radius);
+            canvas.drawText(value, x, baseline, digits);
+        }
+
+        private void drawDial(Canvas canvas, float x, float y, float radius) {
             float portion = Float.isNaN(reading) ? 0 : Math.max(0, Math.min(1, reading / max));
             arc.set(x - radius, y - radius, x + radius, y + radius);
             float start = engine ? 180 : 145;
@@ -61,19 +82,32 @@ final class GaugeViews {
             ink.setStyle(Paint.Style.STROKE);
             ink.setStrokeWidth(style.dp(engine ? 6 : 7));
             if (engine && style.theme.segmented) {
-                float step = sweep / SEGMENTS;
                 int filled = (int) Math.ceil(portion * SEGMENTS);
                 for (int i = 0; i < SEGMENTS; i++) {
-                    ink.setColor(i < filled ? style.theme.accent : style.theme.track);
-                    canvas.drawArc(arc, start + step * i, step * .74f, false, ink);
+                    float a = i / (float) SEGMENTS, b = (i + .74f) / SEGMENTS;
+                    dialSpan(canvas, start, sweep, a, Math.min(b, style.redline), i < filled ? style.theme.accent : style.theme.track);
+                    dialSpan(canvas, start, sweep, Math.max(a, style.redline), b, style.redGuide());
+                    dialSpan(canvas, start, sweep, Math.max(a, style.redline), Math.min(b, portion), style.redFill());
                 }
+                ink.setColor(style.redGuide());
+                ink.setStrokeWidth(style.dp(1));
+                radialMark(canvas, x, y, style.redline, radius - style.dp(4), radius + style.dp(4));
+            } else if (engine) {
+                dialSpan(canvas, start, sweep, 0, style.redline, style.theme.track);
+                dialSpan(canvas, start, sweep, style.redline, 1, style.redGuide());
+                dialSpan(canvas, start, sweep, 0, Math.min(portion, style.redline), style.theme.accent);
+                dialSpan(canvas, start, sweep, style.redline, portion, style.redFill());
             } else {
-                ink.setColor(style.theme.track);
+                ink.setColor(!style.theme.custom && style.theme.preset == DashboardTheme.N_SLATE ? SlateDial.STEEL : style.theme.track);
                 canvas.drawArc(arc, start, sweep, false, ink);
                 if (portion > 0) {
                     ink.setColor(style.theme.accent);
                     canvas.drawArc(arc, start, sweep * portion, false, ink);
                 }
+            }
+            if (engine && style.theme.custom) {
+                // Keep the tip outside the six-dp band, even when both live inks are identical.
+                customRedlineMark(canvas, x, y, radius + style.dp(2), radius + style.dp(7));
             }
             ink.setStyle(Paint.Style.FILL);
             ink.setTypeface(DashStyle.LABEL);
@@ -98,13 +132,152 @@ final class GaugeViews {
                 arc.inset(style.dp(10), style.dp(10));
                 canvas.drawArc(arc, start, sweep, false, ink);
             }
-            digits.setColor(style.theme.text);
-            digits.setTextSize(Math.min((engine ? 59 : 63) * sp, radius * .66f));
-            float space = radius * (engine ? 1.65f : 1.55f);
-            float reserve = Math.max(digits.measureText(value), digits.measureText(engine ? maximum : "88.8"));
-            if (reserve > space) digits.setTextSize(digits.getTextSize() * space / reserve);
-            float baseline = engine ? y - style.dp(2) : y - (digits.ascent() + digits.descent()) * .5f;
-            canvas.drawText(value, x, baseline, digits);
+        }
+
+        private void dialSpan(Canvas canvas, float start, float sweep, float from, float to, int color) {
+            if (to <= from) return;
+            ink.setColor(color);
+            canvas.drawArc(arc, start + sweep * from, sweep * (to - from), false, ink);
+        }
+
+        private void drawSlateDial(Canvas canvas, float x, float y, float radius) {
+            float position = SlateDial.progress(reading);
+            float band = radius * .091f;
+            ink.setStrokeCap(Paint.Cap.BUTT);
+            ink.setStyle(Paint.Style.STROKE);
+            boolean custom = style.theme.custom;
+            slateBand(canvas, x, y, radius - band * .58f, band * .53f, 1, custom ? style.theme.track : SlateDial.STEEL_INSET, SlateDial.RED_INSET);
+            slateBand(canvas, x, y, radius, band, 1, custom ? style.theme.border : SlateDial.STEEL, style.redGuide());
+            slateBand(canvas, x, y, radius + band * .35f, band * .23f, 1, custom ? style.theme.dim : SlateDial.STEEL_RIM, SlateDial.RED_RIM);
+            if (position > 0) {
+                // The measured sweep fills toward the center; the outer silhouette stays put.
+                slateBand(canvas, x, y, radius - band * .33f, band * 1.62f, position, style.theme.accent, style.redFill());
+            }
+            ink.setStrokeWidth(Math.max(1f, band * .15f));
+            for (int tick = 1; tick < 8; tick++) {
+                float fraction = tick / 8f;
+                ink.setColor(custom ? style.theme.panel : SlateDial.NOTCH);
+                radialMark(canvas, x, y, fraction, radius - band * .52f, radius + band * .50f);
+                ink.setColor(custom ? style.theme.dim : SlateDial.TICK);
+                radialMark(canvas, x, y, fraction, radius - band * (tick % 2 == 0 ? 1.8f : 1.44f), radius - band * .85f);
+            }
+            if (custom) {
+                float pointerEdge = radius + band * .72f;
+                customRedlineMark(canvas, x, y, pointerEdge + style.dp(1), pointerEdge + style.dp(5));
+            }
+            if (position >= 0) {
+                float pointer = Math.max(2f, band * .28f);
+                if (custom) {
+                    ink.setStrokeWidth(pointer + style.dp(2));
+                    ink.setColor(style.theme.panel);
+                    radialMark(canvas, x, y, position, radius - band * .25f, radius + band * .72f);
+                }
+                ink.setStrokeWidth(pointer);
+                ink.setColor(custom ? style.theme.text : SlateDial.POINTER);
+                // Keep the marker in the rim so the centered RPM digits cannot cover its tip.
+                radialMark(canvas, x, y, position, radius - band * .25f, radius + band * .72f);
+            }
+            ink.setStyle(Paint.Style.FILL);
+            ink.setTypeface(DashStyle.LABEL);
+            ink.setColor(style.theme.dim);
+            ink.setTextSize(Math.min(11 * sp, radius * .19f));
+            float labelY = y + Math.min(style.dp(15), radius * .17f);
+            float labelInset = band * .48f;
+            String endLabel = unit == Unit.RPM ? SLATE_RPM_END : maximum;
+            canvas.drawText(minimum, x - radius + labelInset, labelY, ink);
+            canvas.drawText(endLabel, x + radius - labelInset - ink.measureText(endLabel), labelY, ink);
+        }
+
+        private void slateBand(Canvas canvas, float x, float y, float radius, float width, float portion, int blue, int red) {
+            arc.set(x - radius, y - radius, x + radius, y + radius);
+            ink.setStrokeWidth(width);
+            dialSpan(canvas, 180, 180, 0, Math.min(portion, style.redline), blue);
+            dialSpan(canvas, 180, 180, style.redline, portion, red);
+        }
+
+        private void radialMark(Canvas canvas, float x, float y, float position, float inner, float outer) {
+            double angle = Math.PI * (1 + position);
+            float cos = (float) Math.cos(angle), sin = (float) Math.sin(angle);
+            canvas.drawLine(x + cos * inner, y + sin * inner, x + cos * outer, y + sin * outer, ink);
+        }
+
+        private void customRedlineMark(Canvas canvas, float x, float y, float inner, float outer) {
+            ink.setColor(style.theme.text);
+            ink.setStrokeWidth(style.dp(2.5f));
+            radialMark(canvas, x, y, style.redline, inner, outer);
+        }
+
+        private void drawStripe(Canvas canvas, float baseline, float dialY) {
+            float left = style.dp(7);
+            float right = getWidth() - left;
+            float top = style.dp(7);
+            // Leave the same fitted RPM number its full space, even on a short tile.
+            float bottom = Math.min(style.dp(29), baseline + digits.ascent() - style.dp(7));
+            ink.setStyle(Paint.Style.FILL);
+            if (bottom >= top + style.dp(5)) {
+                float pitch = (right - left) / RpmStripe.CELLS;
+                float width = pitch * .57f;
+                float lean = pitch * .31f;
+                float boundary = left + (right - left) * style.redline;
+                float progress = left + (right - left) * Math.max(0, SlateDial.progress(reading));
+                for (int cell = 0; cell < RpmStripe.CELLS; cell++) {
+                    float start = left + cell * pitch;
+                    float fill = RpmStripe.fill(reading, cell);
+                    boolean crosses = start + width + lean > boundary;
+                    if (fill < 1 || crosses) {
+                        ink.setColor(style.theme.track);
+                        stripeCell(canvas, start, top, bottom, width, lean);
+                    }
+                    if (fill > 0 && start < boundary) {
+                        int clipped = crosses ? canvas.save() : -1;
+                        if (crosses) canvas.clipRect(left, 0, boundary, bottom + 1);
+                        ink.setColor(style.theme.stripeInk(cell));
+                        stripeCell(canvas, start, top, bottom, width * fill, lean);
+                        if (crosses) canvas.restoreToCount(clipped);
+                    }
+                    if (crosses) {
+                        int clipped = canvas.save();
+                        canvas.clipRect(boundary, 0, right, bottom + 1);
+                        if (fill > 0 && progress > boundary) {
+                            int live = canvas.save();
+                            canvas.clipRect(boundary, top, progress, bottom + 1);
+                            ink.setColor(style.redFill());
+                            stripeCell(canvas, start, top, bottom, width * fill, lean);
+                            canvas.restoreToCount(live);
+                        }
+                        ink.setColor(style.redGuide());
+                        stripeCell(canvas, start + lean * .85f, style.dp(2), top - style.dp(2), width, lean * .15f);
+                        canvas.restoreToCount(clipped);
+                    }
+                }
+                ink.setColor(style.redGuide());
+                ink.setStrokeWidth(style.dp(1));
+                canvas.drawLine(boundary, style.dp(1), boundary, top + style.dp(2), ink);
+                ink.setColor(style.theme.border);
+                ink.setStrokeWidth(style.dp(1));
+                float rail = bottom + style.dp(2);
+                canvas.drawLine(left, rail, right, rail, ink);
+                for (int tick = 0; tick <= 4; tick++) {
+                    float x = left + (right - left) * tick / 4;
+                    canvas.drawLine(x, rail, x, rail + style.dp(3), ink);
+                }
+            }
+            ink.setColor(style.theme.dim);
+            ink.setTypeface(DashStyle.LABEL);
+            ink.setTextSize(12 * sp);
+            float textY = dialY + style.dp(15);
+            canvas.drawText(minimum, left, textY, ink);
+            canvas.drawText(maximum, right - ink.measureText(maximum), textY, ink);
+        }
+
+        private void stripeCell(Canvas canvas, float left, float top, float bottom, float width, float lean) {
+            stripe.rewind();
+            stripe.moveTo(left, bottom);
+            stripe.lineTo(left + lean, top);
+            stripe.lineTo(left + lean + width, top);
+            stripe.lineTo(left + width, bottom);
+            stripe.close();
+            canvas.drawPath(stripe, ink);
         }
     }
 

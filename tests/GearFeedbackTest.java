@@ -1,6 +1,10 @@
 package one.ndash;
 
 import static one.ndash.NDashSettingsTest.require;
+
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
 import one.ndash.ConfirmedDctSelector.ProfileEvent;
 import one.ndash.GearFeedback.End;
 import one.ndash.GearFeedback.ModeScope;
@@ -19,7 +23,7 @@ final class GearFeedbackTest {
         return packet;
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         recordsOrdinaryDrive();
         GearFeedback cap = new GearFeedback();
         cap.packet(0, sample());
@@ -27,6 +31,7 @@ final class GearFeedbackTest {
         require(!cap.active() && cap.text() == null, "never record or export before consent");
         require(cap.start(Transmission.DCT, PRODUCT, BUILD, 1000), "explicit DCT consent");
         require(!cap.start(Transmission.MANUAL, PRODUCT, BUILD, 1000), "cannot silently replace an active capture");
+        require(!cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, 1000, 33), "a manual test cannot replace an active DCT report");
         cap.packet(999, sample());
         cap.packet(1100, sample());
         cap.packet(1110, sample());
@@ -38,7 +43,7 @@ final class GearFeedbackTest {
         cap.stop(1600, End.USER);
         String report = cap.text();
         require(!cap.active() && report != null, "explicit stop freezes report");
-        require(report.startsWith("NDash gear feedback v1\napp_version=0.3.7\n") && report.contains("transmission=dct\n")
+        require(report.startsWith("NDash gear feedback v1\napp_version=0.4.0\n") && report.contains("transmission=dct\n")
                 && report.contains("oem_gear_decode=matched\n"), "versioned technical header");
         require(report.contains("duration_ms=600\n") && report.contains("stop=user\n") && report.contains("packets=3\n"), "bounded counts and elapsed time");
         require(report.contains("gear,100,41,8,255,0,1,1,2,4,5,6,7,91,8,1,1\n"), "one allowlisted packet with provenance fields");
@@ -92,7 +97,127 @@ final class GearFeedbackTest {
         shortForm.stop(520, End.USER);
         require(shortForm.text().contains("gear,10,19,6,255,3,1,1,2,4,5,6,7,,,,\n"),
                 "trace the stock 19-byte manual inputs at the shorter layout's offsets, without inventing flags or temperature");
+        manualTestIsAnIndependentConsentScope();
+        manualBackgroundKeepsOnlyForegroundObservations();
+        manualSealDoesNotWaitForRecorder();
+        manualDeadlineUsesReceiptBeforeUiFinalizes();
+        delayedManualCallbackCannotJoinReplacement();
         System.out.println("PASS: opted-in gear reports, capture-scoped mode, stale/no-data, stop, expiry, cap and discard.");
+    }
+
+    private static void manualTestIsAnIndependentConsentScope() {
+        GearFeedback cap = new GearFeedback();
+        byte[] packet = sample();
+        long start = 1_000;
+        packet[4] = 4;
+        cap.packet(start - 1, packet);
+        require(cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, start, 33), "dedicated clutch-pedal consent opens capture");
+        require(!cap.start(Transmission.DCT, PRODUCT, BUILD, start, true) && !cap.expanded(),
+                "manual test cannot run alongside an ordinary report");
+        cap.packet(start - 1, packet);
+        cap.packet(start, packet);
+        cap.packet(start + 1, start - 1, packet);
+        cap.packet(start + 1, start, packet);
+        cap.packet(start + 1, start + 2, packet);
+        packet[4] = (byte) 255;
+        cap.packet(start + 2, start + 1, packet);
+        cap.poll(start + 3, 0, 1, 0, 700, 1);
+        cap.pollManual(start + 3, 0, start + 2, 750, start + 1);
+        cap.stop(start + 4, End.BACKGROUND);
+        String report = cap.text();
+        require(!cap.active() && cap.manualTestSnapshot(start + 4) == null
+                        && report.startsWith("NDash 6MT test v2\napp_version=0.4.0\napp_build=33\n")
+                        && report.contains("transmission=manual_owner_confirmed\nscope=candidate_b4_unverified\n")
+                        && report.contains("stop=background\ncallbacks=1\nrows=2\n")
+                        && report.endsWith(ManualGearCapture.COLUMNS + "gear,1,41,255,,,,\npoll,3,,,0,1,750,2\n"),
+                "only the post-consent candidate and manual poll enter the report, not queued prior or same-tick packets or legacy polls");
+        cap.packet(start + 5, packet);
+        cap.pollManual(start + 5, 8, start + 4, 800, start + 4);
+        require(cap.text().equals(report) && !cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, start + 5, 33),
+                "background freezes the report; a completed report blocks new consent until discard");
+        cap.discard();
+        require(cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, start + 6, 33), "start after discarding");
+        cap.packet(start + 5, packet);
+        cap.packet(start + 6, packet);
+        cap.stop(start + 7, End.USER);
+        require(cap.text().contains("stop=user\ncallbacks=0\nrows=0\n"), "old and same-tick packets cannot carry into the replacement");
+    }
+
+
+    private static void manualBackgroundKeepsOnlyForegroundObservations() {
+        GearFeedback cap = new GearFeedback();
+        long start = 1_000;
+        require(cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, start, 33), "start a manual cutoff capture");
+        cap.packet(start + 1, sample());
+        cap.pollManual(start + 10, 0, start + 8, 0, start + 9);
+        long pause = start + 260;
+        byte[] later = sample();
+        later[4] = 9;
+        cap.packet(pause, later);
+        cap.packet(pause + 1, new byte[19]);
+        cap.pollManual(pause, 60, pause, 3600, pause);
+        cap.stop(pause, End.BACKGROUND);
+        String report = cap.text();
+        require(!cap.active() && report.contains("\nduration_ms=260\nstop=background\ncallbacks=1\nrows=2\n")
+                        && report.contains("\ngear_rows=1\npoll_rows=1\nlength_samples=1\nb4_samples=1\nb4_distinct=1\nspeed_samples=1\nrpm_samples=1\n")
+                        && report.endsWith(ManualGearCapture.COLUMNS + "gear,1,41,0,,,,\npoll,10,,,0,2,0,1\n"),
+                "pause excludes already buffered same-tick and later gear and poll observations from rows, counts and duration");
+    }
+
+    private static void manualDeadlineUsesReceiptBeforeUiFinalizes() {
+        GearFeedback cap = new GearFeedback();
+        long start = 1_000;
+        long deadline = start + ManualGearCapture.DURATION_MS;
+        require(cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, start, 33), "start a manual deadline capture");
+        cap.packet(deadline + 10, deadline - 1, sample());
+        cap.packet(deadline + 11, deadline, null);
+        cap.pollManual(deadline, 60, deadline, 3600, deadline);
+        require(cap.active() && cap.text() == null, "the receipt path does not finalize before the UI tick or pause");
+        cap.tick(deadline + 12);
+        String report = cap.text();
+        cap.packet(deadline + 13, deadline - 2, sample());
+        require(!cap.active() && report.equals(cap.text())
+                        && report.contains("\nduration_ms=300000\nstop=time_limit\ncallbacks=1\nrows=1\n")
+                        && report.endsWith(ManualGearCapture.COLUMNS + "gear,299999,41,0,,,,\n"),
+                "a released in-window receipt counts, the exact deadline does not, and nothing appends after finalization");
+    }
+
+    private static void manualSealDoesNotWaitForRecorder() throws Exception {
+        GearFeedback cap = new GearFeedback();
+        long start = 1_000, pause = start + 200;
+        require(cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, start, 33), "start a sealed manual capture");
+        FutureTask<Void> sealing = new FutureTask<>(() -> { cap.sealManualTest(pause); return null; });
+        Thread ui = new Thread(sealing, "manual pause");
+        ui.setDaemon(true);
+        synchronized (cap) {
+            ui.start();
+            sealing.get(5, TimeUnit.SECONDS);
+            cap.packet(pause + 10, pause - 1, sample()); // An earlier receipt released while the UI waits.
+            cap.packet(pause, null);
+            cap.packet(pause + 11, null);
+            ManualGearCapture.Snapshot snapshot = cap.manualTestSnapshot(pause - 1);
+            require(snapshot.feed == ManualGearCapture.Feed.CANDIDATE && snapshot.rawCode == 0,
+                    "sealed capture rejects same-tick and later receipts before they can change the live observation");
+        }
+        cap.stop(pause + 25, End.BACKGROUND);
+        require(cap.text().contains("\nduration_ms=200\nstop=background\ncallbacks=1\nrows=1\n")
+                        && cap.text().endsWith("gear,199,41,0,,,,\n"), "a later stop honors the already published cutoff");
+    }
+
+    private static void delayedManualCallbackCannotJoinReplacement() {
+        GearFeedback cap = new GearFeedback();
+        long start = 1_000, replacement = start + 20;
+        require(cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, start, 33), "start original manual scope");
+        ManualGearCapture original = cap.manualTestScope();
+        cap.stop(start + 10, End.USER);
+        cap.discard();
+        require(cap.startManualTest("wp_daudioplus_cn7npe_us", BUILD, replacement, 33), "start replacement manual scope");
+        cap.packet(replacement + 2, replacement + 1, null, original);
+        cap.packet(replacement + 2, replacement + 1, null, null);
+        cap.packet(replacement + 2, replacement + 1, sample(), cap.manualTestScope());
+        cap.stop(replacement + 3, End.USER);
+        require(cap.text().contains("\ncallbacks=1\nrows=1\n") && cap.text().endsWith("gear,1,41,0,,,,\n"),
+                "a callback in flight before new consent cannot join a replacement, even with a newer clock stamp");
     }
 
     private static void modeDiagnostics() {

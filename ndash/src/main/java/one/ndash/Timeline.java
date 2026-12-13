@@ -11,16 +11,24 @@ interface Timeline {
     long timeAt(int index);
     float valueAt(int index, Metric metric);
 
+    default int lowerBound(long time) { return bound(time, false); }
+    default int upperBound(long time) { return bound(time, true); }
+
+    default int bound(long time, boolean afterEqual) {
+        int left = 0, right = size();
+        while (left < right) {
+            int middle = (left + right) >>> 1;
+            long at = timeAt(middle);
+            if (at < time || (afterEqual && at == time)) left = middle + 1;
+            else right = middle;
+        }
+        return left;
+    }
+
     /** Find the closest timestamp, without pretending that a gap contained a reading. */
     default int nearestIndex(long time) {
         if (size() == 0) return -1;
-        int left = 0;
-        int right = size() - 1;
-        while (left < right) {
-            int mid = (left + right) >>> 1;
-            if (timeAt(mid) < time) left = mid + 1;
-            else right = mid;
-        }
+        int left = Math.min(size() - 1, lowerBound(time));
         return left > 0 && time - timeAt(left - 1) <= timeAt(left) - time ? left - 1 : left;
     }
 

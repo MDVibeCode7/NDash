@@ -9,8 +9,11 @@ import one.ndash.PerformanceTelemetry.Metric;
 /** A bounded, local, opt-in drive report. No I/O, wall clock, or raw frame storage. */
 final class GearFeedback {
     static final String HEADER = "NDash gear feedback v1\n";
+    static final String APP_VERSION = "0.4.0";
     static final int DURATION_MINUTES = 20;
     static final long DURATION_MS = 60_000L * DURATION_MINUTES;
+    private static final float TEST_STOPPED_KMH = 0.5f;
+    private static final long TEST_SPEED_AGE_MS = 500;
     private static final long GEAR_STEP_MS = 125;
     private static final long POLL_STEP_MS = 250;
     static final int ROW_LIMIT = (int) (DURATION_MS / GEAR_STEP_MS + DURATION_MS / POLL_STEP_MS);
@@ -46,10 +49,21 @@ final class GearFeedback {
     private ConfirmedDctSelector.ProfileEvent modeProfile;
     private int modeRaw = -1;
     private StringBuilder body;
+    private volatile ManualGearCapture manualTest;
+    private OctaneEvidence octane;
 
     boolean active() { return capturing; }
-    synchronized boolean expanded() { return capturing && expanded; }
+    synchronized boolean legacyActive() { return capturing && manualTest == null && octane == null; }
+    synchronized boolean manualTestActive() { return manualTest != null; }
+    synchronized boolean octaneActive() { return octane != null; }
+    synchronized boolean expanded() { return legacyActive() && expanded; }
     synchronized String text() { return finished; }
+    ManualGearCapture manualTestScope() { return manualTest; }
+
+    void sealManualTest(long now) {
+        ManualGearCapture scope = manualTest;
+        if (scope != null) scope.seal(now);
+    }
 
     synchronized ModeScope modeScope(long now) {
         return modeScope != null && inside(now) ? modeScope : null;
@@ -115,7 +129,43 @@ final class GearFeedback {
         return true;
     }
 
-    synchronized void packet(long now, byte[] packet) {
+    static boolean manualTestStopped(float kmh, long observedAt, long now) {
+        return kmh >= 0 && kmh <= TEST_STOPPED_KMH
+                && observedAt >= 0 && observedAt <= now && now - observedAt < TEST_SPEED_AGE_MS;
+    }
+
+    synchronized boolean startManualTest(String product, String build, long now, int appBuild) {
+        if (capturing || finished != null || now < 0) return false;
+        manualTest = new ManualGearCapture(now, product, build, appBuild);
+        capturing = true;
+        return true;
+    }
+
+    synchronized ManualGearCapture.Snapshot manualTestSnapshot(long now) {
+        if (manualTest == null) return null;
+        ManualGearCapture.Snapshot snapshot = manualTest.snapshot(now);
+        return snapshot.feed == ManualGearCapture.Feed.ENDED ? null : snapshot;
+    }
+
+    synchronized int manualElapsedSeconds(long now) {
+        return manualTest == null ? -1 : manualTest.elapsedSeconds(now);
+    }
+
+    synchronized void pollManual(long now, float kmh, long speedAt, float rpm, long rpmAt) {
+        if (manualTest == null) return;
+        manualTest.poll(now, kmh, speedAt, rpm, rpmAt);
+    }
+
+    void packet(long now, byte[] packet) { packet(now, now, packet); }
+
+    void packet(long now, long receivedAt, byte[] packet) { packet(now, receivedAt, packet, manualTestScope()); }
+
+    synchronized void packet(long now, long receivedAt, byte[] packet, ManualGearCapture scope) {
+        if (octane != null) return;
+        if (scope != null || manualTest != null) {
+            if (scope != null && scope == manualTest && receivedAt <= now) scope.accept(packet, receivedAt);
+            return;
+        }
         if (now < lastPacket || !inside(now)) return;
         lastPacket = now;
         if (packets < Integer.MAX_VALUE) packets++;
@@ -149,7 +199,7 @@ final class GearFeedback {
 
     synchronized void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge, Frame extra,
                            ConfirmedDctSelector.Diagnostic diagnostic) {
-        if (!inside(now) || (lastPoll >= 0 && now - lastPoll < POLL_STEP_MS)) return;
+        if (octane != null || !inside(now) || (lastPoll >= 0 && now - lastPoll < POLL_STEP_MS)) return;
         lastPoll = now;
         if (!reserve(now)) return;
         body.append("poll,").append(now - started).append(',');
@@ -182,12 +232,41 @@ final class GearFeedback {
         body.append('\n');
     }
 
-    synchronized void tick(long now) { inside(now); }
+    synchronized OctaneEvidence startOctane(OctaneEvidence.Phase phase, OctaneEvidence.DriveModeNote driveMode,
+                                            OctaneEvidence.CalibrationNote calibration, String product, String build, long now) {
+        if (phase == null || driveMode == null || calibration == null
+                || !start(Transmission.UNSPECIFIED, product, build, now)) return null;
+        return octane = new OctaneEvidence(phase, driveMode, calibration);
+    }
+
+    synchronized void acceptOctaneInventory(OctaneEvidence scope, String inventory, long now) {
+        if (scope != null && scope == octane && inside(now) && scope.inventory == null) scope.inventory = inventory;
+    }
+
+    synchronized void pollOctane(long now, Frame hscan, long hscanAt, Frame power, long powerAt) {
+        if (octane == null || !inside(now) || (lastPoll >= 0 && now - lastPoll < OctaneEvidence.CADENCE_MS) || !reserve(now)) return;
+        lastPoll = now;
+        OctaneEvidence.appendPoll(body, started, now, hscan, hscanAt, power, powerAt);
+    }
+
+    synchronized void tick(long now) {
+        if (manualTest == null) inside(now);
+        else {
+            manualTest.tick(now);
+            finishClosedManualTest();
+        }
+    }
 
     synchronized void stop(long now, End reason) {
         if (!capturing) return;
+        if (manualTest != null) {
+            manualTest.finish(reason, now);
+            finishClosedManualTest();
+            return;
+        }
         long elapsed = Math.max(0, Math.min(DURATION_MS, now - started));
-        finished = HEADER + "app_version=0.3.7\nproduct=" + product + "\nfirmware=" + build
+        if (octane != null) finished = octane.report(product, build, elapsed, reason, rows, body);
+        else finished = HEADER + "app_version=" + APP_VERSION + "\nproduct=" + product + "\nfirmware=" + build
                 + "\ntransmission=" + transmission.id + "\nscope=" + (expanded ? "expanded" : "gear")
                 + "\noem_gear_decode=" + (decodeGear ? "matched" : "length_only")
                 + "\nduration_ms=" + elapsed + "\nstop=" + reason.id + "\npackets=" + packets + "\nrows=" + rows
@@ -200,7 +279,15 @@ final class GearFeedback {
                 + body;
         body = null;
         lastGear = null;
+        octane = null;
         clearMode();
+        capturing = false;
+    }
+
+    private void finishClosedManualTest() {
+        if (manualTest.isOpen()) return;
+        finished = manualTest.report();
+        manualTest = null;
         capturing = false;
     }
 
@@ -211,6 +298,8 @@ final class GearFeedback {
 
     synchronized void discard() {
         capturing = false;
+        manualTest = null;
+        octane = null;
         body = null;
         lastGear = null;
         clearMode();
@@ -218,7 +307,7 @@ final class GearFeedback {
     }
 
     private boolean inside(long now) {
-        if (!capturing || now < started) return false;
+        if (!capturing || manualTest != null || now < started) return false;
         if (now - started < DURATION_MS) return true;
         stop(now, End.TIME_LIMIT);
         return false;

@@ -41,6 +41,31 @@ final class DashboardLayoutTest {
         require(DashboardLayout.restore("v1").save().equals(defaults), "truncated prefs restore the standard dash");
         layout.reset();
         require(layout.save().equals(defaults), "reset restores only the layout");
-        System.out.println("NDash selectable dashboard tiles, swaps, persistence and default checks passed.");
+        verifyOctanePreviewIsOptIn(defaults);
+        System.out.println("NDash selectable dashboard tiles, swaps, persistence, defaults and opt-in octane preview checks passed.");
+    }
+
+    private static void verifyOctanePreviewIsOptIn(String defaults) {
+        Tile preview;
+        try {
+            preview = Tile.valueOf("OCTANE_LEARNING");
+        } catch (IllegalArgumentException missing) {
+            throw new AssertionError("Octane Learning must be selectable as a Street tile", missing);
+        }
+        require(preview.metric == null, "an unverified preview must not become a telemetry metric");
+        DashboardLayout layout = DashboardLayout.restore(defaults);
+        for (int i = 0; i < DashboardLayout.SLOTS; i++) {
+            require(layout.tile(i) != preview, "octane preview is never in the default layout");
+        }
+        layout.choose(0, preview);
+        layout = DashboardLayout.restore(layout.save());
+        require(layout.tile(0) == preview, "keep an opted-in octane placement across restart");
+        layout.choose(1, preview);
+        require(layout.tile(0) == Tile.COOLANT && layout.tile(1) == preview, "swap the single opted-in tile");
+        layout.choose(1, Tile.EMPTY);
+        require(!layout.save().contains(preview.name()), "selecting Empty removes the preview");
+        layout.choose(7, preview);
+        layout.reset();
+        require(layout.save().equals(defaults), "reset removes the preview and restores the original tiles");
     }
 }

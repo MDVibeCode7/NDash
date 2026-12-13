@@ -31,7 +31,7 @@ final class ReviewPlot extends LinearLayout {
             aValue.setText(unit.displayWithUnit(left));
             bValue.setText(unit.displayWithUnit(right));
             if (difference) delta.setText(unit.displayWithUnit(left - right));
-            cursor.setText("At " + DashTime.scrub(time));
+            cursor.setText(time < 0 ? "Tap or drag to inspect" : "At " + DashTime.precise(time));
         };
         SessionGraph graph = b != null
                 ? new SessionGraph(context, style, a, TraceAlignment.shifted(b, offset), metric, unit, 0, end, update)

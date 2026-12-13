@@ -4,13 +4,17 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.graphics.drawable.shapes.PathShape;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -23,14 +27,34 @@ final class DashStyle {
     static final Typeface TITLE = Typeface.create("sans-serif-condensed", Typeface.BOLD);
 
     private final Context context;
-    final DashboardTheme theme;
+    final DashboardPalette theme;
+    final float redline;
     private final float density;
+    private final boolean nMode;
 
     DashStyle(Context context, DashboardTheme theme) {
+        this(context, theme, RpmRedline.DEFAULT_RPM);
+    }
+
+    DashStyle(Context context, DashboardTheme theme, int redlineRpm) {
+        this(context, DashboardPalette.preset(theme), redlineRpm);
+    }
+
+    DashStyle(Context context, DashboardPalette theme, int redlineRpm) {
         this.context = context;
         this.theme = theme;
+        redline = RpmRedline.fraction(redlineRpm);
+        nMode = !theme.custom && theme.preset == DashboardTheme.N_MODE_INSPIRED;
         density = context.getResources().getDisplayMetrics().density;
     }
+
+    boolean lightChrome() { return theme.custom ? theme.text == 0xff000000 : theme.preset == DashboardTheme.ARCTIC; }
+    int redGuide() {
+        if (lightChrome()) return 0xffa02c3d;
+        return theme.preset == DashboardTheme.N_MODE_INSPIRED ? DashboardTheme.RpmStripe.RED_GUIDE : DashboardTheme.SlateDial.RED_TRACK;
+    }
+    int redFill() { return lightChrome() ? 0xff751426 : DashboardTheme.SlateDial.RED_FILL; }
+    int redlineNotch() { return DashboardPalette.preferredText(redFill()); }
 
     int dp(float n) { return Math.round(n * density); }
 
@@ -125,20 +149,37 @@ final class DashStyle {
 
     View rule(int color) {
         View line = new View(context);
-        line.setBackgroundColor(color);
+        if (nMode && color == theme.accent) {
+            line.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{DashboardTheme.RpmStripe.BLUE, color}));
+        } else line.setBackgroundColor(!theme.custom && theme.preset == DashboardTheme.N_SLATE && color == theme.accent ? theme.border : color);
         return line;
     }
 
     GradientDrawable box(int fill, int line) {
-        GradientDrawable box = new GradientDrawable();
-        box.setColor(fill);
+        GradientDrawable box;
+        if (nMode && fill == theme.panel) {
+            box = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{fill, theme.background, DashboardTheme.N_MODE_PANEL_EDGE});
+        } else if (!theme.custom && theme.preset == DashboardTheme.N_SLATE && fill == theme.panel) {
+            box = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{DashboardTheme.SLATE_PANEL_TOP, fill});
+        } else {
+            box = new GradientDrawable();
+            box.setColor(fill);
+        }
         box.setCornerRadius(dp(3));
         box.setStroke(Math.max(1, dp(1)), line);
         return box;
     }
 
     Drawable backdrop() {
-        if (!theme.carbon) return new ColorDrawable(theme.background);
+        if (nMode) {
+            return new LayerDrawable(new Drawable[]{new ColorDrawable(theme.background),
+                    slantedBand(DashboardTheme.N_MODE_FIELD_BAND, 83, 64, 16),
+                    slantedBand(DashboardTheme.N_MODE_FIELD_RAIL, 86, 67, 1.4f)});
+        }
+        if (theme.custom || !theme.preset.carbon) return new ColorDrawable(theme.background);
         int step = Math.max(3, dp(3));
         Bitmap tile = Bitmap.createBitmap(step * 4, step * 4, Bitmap.Config.ARGB_8888);
         tile.setDensity(context.getResources().getDisplayMetrics().densityDpi);
@@ -159,9 +200,22 @@ final class DashStyle {
         return result;
     }
 
+    private static ShapeDrawable slantedBand(int color, float top, float bottom, float width) {
+        Path path = new Path();
+        path.moveTo(top, 0);
+        path.lineTo(top + width, 0);
+        path.lineTo(bottom + width, 100);
+        path.lineTo(bottom, 100);
+        path.close();
+        ShapeDrawable band = new ShapeDrawable(new PathShape(path, 100, 100));
+        band.getPaint().setColor(color);
+        band.getPaint().setAntiAlias(true);
+        return band;
+    }
+
     private StateListDrawable selectable() {
         StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, box(theme.track, theme.accent));
+        states.addState(new int[]{android.R.attr.state_pressed}, box(theme.custom ? theme.background : theme.track, theme.accent));
         states.addState(new int[]{android.R.attr.state_focused}, box(theme.panel, theme.accent));
         states.addState(new int[]{android.R.attr.state_selected}, box(theme.panel, theme.accent));
         states.addState(new int[0], box(theme.panel, theme.border));

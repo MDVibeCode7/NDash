@@ -11,7 +11,8 @@ final class DashboardLayout {
         ACCELERATOR(Metric.PEDAL_INPUT, "ACCELERATOR"), BRAKE(Metric.BRAKE_INPUT, "BRAKE"),
         POWER(Metric.POWER, "POWER EST."), TORQUE(Metric.TORQUE, "TORQUE EST."),
         BOOST(Metric.BOOST, "Turbo boost"), LONG_G(Metric.G_LONGITUDINAL, "Longitudinal G"),
-        LAT_G(Metric.G_LATERAL, "Lateral G"), PEAK_RPM(Metric.RPM, "Peak RPM"), EMPTY(null, "Empty");
+        LAT_G(Metric.G_LATERAL, "Lateral G"), PEAK_RPM(Metric.RPM, "Peak RPM"),
+        OCTANE_LEARNING(null, "Octane Learning"), EMPTY(null, "Empty");
 
         final Metric metric;
         final String label;

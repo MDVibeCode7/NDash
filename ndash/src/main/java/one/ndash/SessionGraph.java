@@ -9,11 +9,13 @@ import android.graphics.RectF;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
 
 import one.ndash.PerformanceTelemetry.Metric;
 import one.ndash.PerformanceTelemetry.Unit;
 
-/** Static trace with an independent touch/keyboard cursor. The path is cached; scrubbing is O(log n). */
+/** Frozen review data with a moveable time window and an exact-sample cursor. */
 final class SessionGraph extends View {
     interface Cursor { void show(long time, float reading); }
     interface CompareCursor { void show(long time, float first, float second); }
@@ -23,12 +25,15 @@ final class SessionGraph extends View {
     private final Timeline second;
     private final Metric metric;
     private final CompareCursor update;
-    private final long from, to, peakTime;
+    private final GraphViewport viewport;
+    private final long peakTime;
     private final float peak;
     private final float low, high;
     private final String[] axis;
     private final String[] times = new String[5];
     private final boolean hasData;
+    private boolean dirty = true;
+    private boolean windowHasData;
     private final Path trace = new Path();
     private final Path overlay = new Path();
     private final RectF plot = new RectF();
@@ -36,6 +41,9 @@ final class SessionGraph extends View {
     private int selected = -1;
     private long comparedAt = -1;
     private float previousY;
+    private boolean multiTouch;
+    private float lastSeparation, lastFocus;
+    private Button earlier, later, zoomIn, zoomOut, full;
     private final DashPathEffect dash;
 
     SessionGraph(Context context, DashStyle style, Timeline series, Metric metric, Unit unit,
@@ -55,8 +63,7 @@ final class SessionGraph extends View {
         this.series = series;
         this.second = second;
         this.metric = metric;
-        this.from = from;
-        this.to = Math.max(to, from + SessionLog.SAMPLE_MS);
+        viewport = new GraphViewport(from, to);
         this.peak = peak;
         this.peakTime = peakTime;
         this.update = update;
@@ -64,10 +71,10 @@ final class SessionGraph extends View {
         float bottom = Float.POSITIVE_INFINITY;
         for (Timeline line : new Timeline[]{series, second}) {
             if (line == null) continue;
-            for (int i = 0; i < line.size(); i++) {
-                long at = line.timeAt(i);
+            int end = line.upperBound(viewport.to());
+            for (int i = line.lowerBound(viewport.from()); i < end; i++) {
                 float value = line.valueAt(i, metric);
-                if (at < from || at > this.to || !usable(value)) continue;
+                if (!usable(value)) continue;
                 top = Math.max(top, value);
                 bottom = Math.min(bottom, value);
             }
@@ -82,11 +89,7 @@ final class SessionGraph extends View {
         }
         axis = new String[metric.numeric() ? 5 : 4];
         for (int i = 0; i < axis.length; i++) axis[i] = unit.display(high - (high - low) * i / (axis.length - 1));
-        long duration = this.to - from;
-        for (int i = 0; i < times.length; i++) {
-            long time = from + duration * i / (times.length - 1);
-            times[i] = duration < 8000 ? DashTime.scrub(time) : DashTime.elapsed(time);
-        }
+
         dash = new DashPathEffect(new float[]{style.dp(7), style.dp(4)}, 0);
         ink.setTypeface(DashStyle.LABEL);
         ink.setTextSize(13 * getResources().getDisplayMetrics().scaledDensity);
@@ -100,21 +103,87 @@ final class SessionGraph extends View {
         float left = style.dp(14);
         for (String label : axis) left = Math.max(left, ink.measureText(label) + style.dp(14));
         plot.set(left, style.dp(17), w - style.dp(19), h - style.dp(32));
-        if (plot.width() <= 0 || plot.height() <= 0) return;
-        buildPath(trace, series);
-        if (second != null) buildPath(overlay, second);
+        dirty = true;
     }
 
-    private void buildPath(Path path, Timeline dataSet) {
+    View navigation() {
+        LinearLayout row = style.row();
+        earlier = control(row, "‹ Window", "Earlier window", () -> pan(-1));
+        zoomOut = control(row, "Zoom −", "Zoom out", () -> zoom(2));
+        full = control(row, "Full", "Full window", () -> { if (viewport.reset()) windowChanged(); });
+        zoomIn = control(row, "Zoom +", "Zoom in", () -> zoom(.5));
+        later = control(row, "Window ›", "Later window", () -> pan(1));
+        updateControls();
+        return row;
+    }
+
+    private Button control(LinearLayout row, String text, String description, Runnable action) {
+        Button button = style.button(text, view -> action.run());
+        button.setPadding(style.dp(3), 0, style.dp(3), 0);
+        button.setContentDescription(description);
+        style.share(row, button, 1, row.getChildCount() == 0 ? 0 : 4, -2);
+        return button;
+    }
+
+    private void updateControls() {
+        if (full == null) return;
+        enabled(earlier, viewport.canPan(-1));
+        enabled(later, viewport.canPan(1));
+        enabled(zoomIn, viewport.canZoomIn());
+        enabled(zoomOut, !viewport.isFull());
+        enabled(full, !viewport.isFull());
+    }
+
+    private static void enabled(Button button, boolean enabled) {
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1 : .55f);
+    }
+
+    private void zoom(double ratio) {
+        long anchor = selected >= 0 ? series.timeAt(selected) : comparedAt;
+        double position = viewport.contains(anchor) ? (anchor - viewport.from()) / (double) viewport.span() : .5;
+        if (viewport.zoom(ratio, position, position)) windowChanged();
+    }
+
+    private void pan(int direction) {
+        if (viewport.pan(direction * Math.max(1, viewport.span() / 2))) windowChanged();
+    }
+
+    private void windowChanged() {
+        if ((selected >= 0 && !viewport.contains(series.timeAt(selected)))
+                || (comparedAt >= 0 && !viewport.contains(comparedAt))) {
+            selected = -1;
+            comparedAt = -1;
+            update.show(-1, Float.NaN, Float.NaN);
+        }
+        updateControls();
+        dirty = true;
+        postInvalidateOnAnimation();
+    }
+
+    private void rebuild() {
+        long duration = viewport.span();
+        for (int i = 0; i < times.length; i++) {
+            long time = viewport.from() + duration * i / (times.length - 1);
+            times[i] = duration < 8000 ? DashTime.scrub(time) : DashTime.elapsed(time);
+        }
+        windowHasData = buildPath(trace, series);
+        if (second != null) windowHasData |= buildPath(overlay, second);
+        dirty = false;
+    }
+
+    private boolean buildPath(Path path, Timeline dataSet) {
         path.reset();
         int bucket = -1, minimum = -1, maximum = -1;
         long previous = -1;
-        boolean connected = false;
+        boolean connected = false, present = false;
         // Emit ordered extrema for each pixel bucket, keeping short spikes even on two-hour traces.
-        for (int i = 0, n = dataSet.size(); i <= n; i++) {
-            long time = i < n ? dataSet.timeAt(i) : to + 1;
-            float value = i < n ? dataSet.valueAt(i, metric) : Float.NaN;
-            boolean data = time >= from && time <= to && usable(value);
+        int limit = dataSet.upperBound(viewport.to());
+        for (int i = dataSet.lowerBound(viewport.from()); i <= limit; i++) {
+            boolean inRange = i < limit;
+            long time = inRange ? dataSet.timeAt(i) : -1;
+            float value = inRange ? dataSet.valueAt(i, metric) : Float.NaN;
+            boolean data = usable(value);
             int pixel = data ? Math.round(xAt(time)) : -1;
             boolean gap = !data || (previous >= 0 && time - previous > Timeline.BREAK_MS);
             if (pixel != bucket || gap) {
@@ -124,11 +193,13 @@ final class SessionGraph extends View {
                 if (gap) connected = false;
             }
             if (data) {
+                present = true;
                 if (minimum < 0 || value < dataSet.valueAt(minimum, metric)) minimum = i;
                 if (maximum < 0 || value >= dataSet.valueAt(maximum, metric)) maximum = i;
                 previous = time;
             } else previous = -1;
         }
+        return present;
     }
 
     private boolean appendExtremes(Path path, Timeline data, int a, int b, boolean continuing) {
@@ -151,6 +222,7 @@ final class SessionGraph extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         if (plot.isEmpty()) return;
+        if (dirty) rebuild();
         ink.setStrokeWidth(style.dp(1));
         ink.setStyle(Paint.Style.FILL);
         for (int i = 0; i < axis.length; i++) {
@@ -170,31 +242,33 @@ final class SessionGraph extends View {
             float labelX = Math.max(plot.left, Math.min(plot.right - ink.measureText(times[i]), x - ink.measureText(times[i]) / 2));
             canvas.drawText(times[i], labelX, plot.bottom + style.dp(20), ink);
         }
-        if (!hasData) {
+        if (!windowHasData) {
             ink.setColor(style.theme.dim);
             String message = "No readings in this graph";
             canvas.drawText(message, plot.centerX() - ink.measureText(message) / 2, plot.centerY(), ink);
-            return;
         }
 
         canvas.save();
         canvas.clipRect(plot.left - style.dp(6), plot.top - style.dp(6), plot.right + style.dp(6), plot.bottom + style.dp(6));
-        ink.setColor(style.theme.accent);
-        ink.setStrokeWidth(style.dp(2));
-        ink.setStyle(Paint.Style.STROKE);
-        canvas.drawPath(trace, ink);
-        if (second != null) {
-            ink.setColor(style.theme.text);
-            ink.setPathEffect(dash);
-            canvas.drawPath(overlay, ink);
-            ink.setPathEffect(null);
+        if (windowHasData) {
+            ink.setColor(style.theme.accent);
+            ink.setStrokeWidth(style.dp(2));
+            ink.setStyle(Paint.Style.STROKE);
+            canvas.drawPath(trace, ink);
+            if (second != null) {
+                ink.setColor(style.theme.text);
+                ink.setPathEffect(dash);
+                canvas.drawPath(overlay, ink);
+                ink.setPathEffect(null);
+            }
+            ink.setStyle(Paint.Style.FILL);
+            if (viewport.contains(peakTime) && usable(peak)) {
+                canvas.drawCircle(xAt(peakTime), yAt(peak), style.dp(6), ink);
+                ink.setColor(style.theme.panel);
+                canvas.drawCircle(xAt(peakTime), yAt(peak), style.dp(2), ink);
+            }
         }
-        ink.setStyle(Paint.Style.FILL);
-        if (peakTime >= from && peakTime <= to && usable(peak)) {
-            canvas.drawCircle(xAt(peakTime), yAt(peak), style.dp(6), ink);
-            ink.setColor(style.theme.panel);
-            canvas.drawCircle(xAt(peakTime), yAt(peak), style.dp(2), ink);
-        }
+        // An unavailable sample still has a timestamp. Keep its cursor without drawing a data dot.
         if (selected >= 0) {
             float x = xAt(series.timeAt(selected));
             float y = series.valueAt(selected, metric);
@@ -202,14 +276,16 @@ final class SessionGraph extends View {
             ink.setStrokeWidth(style.dp(1));
             canvas.drawLine(x, plot.top, x, plot.bottom, ink);
             if (usable(y)) canvas.drawCircle(x, yAt(y), style.dp(4), ink);
-        } else if (comparedAt >= from) {
+        } else if (comparedAt >= 0 && viewport.contains(comparedAt)) {
             float x = xAt(comparedAt);
             ink.setColor(style.theme.dim);
             ink.setStrokeWidth(style.dp(1));
             canvas.drawLine(x, plot.top, x, plot.bottom, ink);
-            float a = TraceAlignment.at(series, metric, comparedAt), b = TraceAlignment.at(second, metric, comparedAt);
-            if (usable(a)) { ink.setColor(style.theme.accent); canvas.drawCircle(x, yAt(a), style.dp(4), ink); }
-            if (usable(b)) { ink.setColor(style.theme.text); canvas.drawCircle(x, yAt(b), style.dp(3), ink); }
+            if (windowHasData) {
+                float a = TraceAlignment.at(series, metric, comparedAt), b = TraceAlignment.at(second, metric, comparedAt);
+                if (usable(a)) { ink.setColor(style.theme.accent); canvas.drawCircle(x, yAt(a), style.dp(4), ink); }
+                if (usable(b)) { ink.setColor(style.theme.text); canvas.drawCircle(x, yAt(b), style.dp(3), ink); }
+            }
         }
         canvas.restore();
     }
@@ -217,19 +293,30 @@ final class SessionGraph extends View {
     @Override public boolean onTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                getParent().requestDisallowInterceptTouchEvent(true);
+                multiTouch = false;
+                lastSeparation = 0;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 selectX(event.getX());
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                multiTouch = true;
+                lastSeparation = 0;
+                twoFinger(event);
                 return true;
             case MotionEvent.ACTION_MOVE:
-                selectX(event.getX());
+                if (event.getPointerCount() > 1) twoFinger(event);
+                else if (!multiTouch) selectX(event.getX());
+                return true;
+            case MotionEvent.ACTION_POINTER_UP:
+                // Discard the old centroid if a different finger will replace it.
+                lastSeparation = 0;
                 return true;
             case MotionEvent.ACTION_UP:
-                selectX(event.getX());
-                getParent().requestDisallowInterceptTouchEvent(false);
-                performClick();
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                if (!multiTouch) { selectX(event.getX()); performClick(); }
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                getParent().requestDisallowInterceptTouchEvent(false);
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
                 return true;
             default: return super.onTouchEvent(event);
         }
@@ -237,16 +324,17 @@ final class SessionGraph extends View {
 
     @Override public boolean performClick() {
         super.performClick();
-        if (second != null) { if (comparedAt < from) compare(from); }
-        else if (selected < 0) choose(series.nearestIndex(peakTime >= from && peakTime <= to ? peakTime : to));
+        if (second != null) { if (comparedAt < 0) compare(viewport.from()); }
+        else if (selected < 0) choose(viewport.nearest(series, viewport.contains(peakTime) ? peakTime : viewport.to()));
         return true;
     }
 
     @Override public boolean onKeyDown(int key, KeyEvent event) {
         if (series.size() > 0 && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
             int step = key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
-            if (second != null) compare(comparedAt < from ? from : comparedAt + step * Math.max(125, (to - from) / 80));
-            else choose(selected < 0 ? 0 : Math.max(0, Math.min(series.size() - 1, selected + step)));
+            if (second != null) compare(comparedAt < 0 ? viewport.from() : comparedAt + step * Math.max(125, viewport.span() / 80));
+            else if (selected < 0) choose(viewport.nearest(series, viewport.from()));
+            else choose(selected + step);
             return true;
         }
         return super.onKeyDown(key, event);
@@ -254,21 +342,33 @@ final class SessionGraph extends View {
 
     private void selectX(float x) {
         if (plot.isEmpty()) return;
-        float portion = Math.max(0, Math.min(1, (x - plot.left) / plot.width()));
-        long at = from + (long) ((to - from) * portion);
+        long at = viewport.timeAt(positionAt(x));
         if (second != null) compare(at);
-        else choose(series.nearestIndex(at));
+        else choose(viewport.nearest(series, at));
+    }
+
+    private void twoFinger(MotionEvent event) {
+        if (plot.isEmpty() || event.getPointerCount() < 2) return;
+        float focus = (event.getX(0) + event.getX(1)) * .5f;
+        float separation = (float) Math.hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1));
+        if (lastSeparation > 0) {
+            float minimum = style.dp(10);
+            double ratio = lastSeparation >= minimum && separation >= minimum ? lastSeparation / (double) separation : 1;
+            if (viewport.zoom(ratio, positionAt(lastFocus), positionAt(focus))) windowChanged();
+        }
+        lastFocus = focus;
+        lastSeparation = separation;
     }
 
     private void choose(int index) {
-        if (index < 0 || index == selected) return;
+        if (index < 0 || index >= series.size() || index == selected || !viewport.contains(series.timeAt(index))) return;
         selected = index;
         update.show(series.timeAt(index), series.valueAt(index, metric), Float.NaN);
         invalidate();
     }
 
     private void compare(long time) {
-        long at = Math.max(from, Math.min(to, time));
+        long at = Math.max(viewport.from(), Math.min(viewport.to(), time));
         if (at == comparedAt) return;
         comparedAt = at;
         update.show(at, TraceAlignment.at(series, metric, at), TraceAlignment.at(second, metric, at));
@@ -280,6 +380,7 @@ final class SessionGraph extends View {
                 && (metric.numeric() || (value >= 0 && value <= 3 && value == (int) value));
     }
 
-    private float xAt(long time) { return plot.left + plot.width() * (time - from) / (to - from); }
+    private float positionAt(float x) { return (x - plot.left) / plot.width(); }
+    private float xAt(long time) { return plot.left + plot.width() * ((time - viewport.from()) / (float) viewport.span()); }
     private float yAt(float value) { return plot.bottom - plot.height() * (value - low) / (high - low); }
 }

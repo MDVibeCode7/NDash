@@ -17,6 +17,7 @@ import java.util.stream.Stream;
 
 final class GearUsbExportTest {
     private static final String REPORT = "NDash gear feedback v1\nrows=1\npoll,200,0,0,480,2400,5\n";
+    private static final String STANDARD = "one.ndash", PREVIEW = "one.ndash.octanepreview";
 
     public static void main(String[] args) throws Exception {
         Path scratch = Files.createTempDirectory(Paths.get("build").toRealPath(), "usb-fixture-");
@@ -24,7 +25,15 @@ final class GearUsbExportTest {
             Path port0 = Files.createDirectory(scratch.resolve("usb0"));
             Path port1 = Files.createDirectory(scratch.resolve("usb1"));
             Path table = scratch.resolve("mountinfo");
-            GearUsbExport usb = new GearUsbExport(scratch.toFile(), table.toFile());
+            GearUsbExport usb = new GearUsbExport(scratch.toFile(), table.toFile(), STANDARD);
+            for (String invalid : new String[]{null, "../one.ndash", "one.ndash/files", "one..ndash", "one.ndash."}) {
+                try {
+                    new GearUsbExport(scratch.toFile(), table.toFile(), invalid);
+                    throw new AssertionError("invalid package identifier accepted");
+                } catch (IllegalArgumentException expected) {
+                    require("Invalid Android package name".equals(expected.getMessage()), "reject unsafe USB folder identity");
+                }
+            }
             write(table, mount(port0, 90, "rw", "vfat"));
             String first = usb.save(REPORT);
             String second = usb.save(REPORT + "# second\n");
@@ -67,20 +76,21 @@ final class GearUsbExportTest {
 
             int[] mountsRead = {0};
             GearUsbExport removed = new GearUsbExport(scratch.toFile(), () -> new BufferedReader(new StringReader(
-                    ++mountsRead[0] == 1 ? mount(port1, 91, "rw", "vfat") : "")));
+                    ++mountsRead[0] == 1 ? mount(port1, 91, "rw", "vfat") : "")), STANDARD);
             refuses(removed, "removed before copy must not write to the bare directory");
             require(port1.toFile().list().length == 0, "unplug leaves no internal copy at the USB mount path");
 
             Path spaced = Files.createDirectory(scratch.resolve("Mount Fixture"));
             Path spacedPort = Files.createDirectory(spaced.resolve("usb0"));
             write(table, mount(spacedPort, 97, "rw", "vfat"));
-            String onEscapedPath = new GearUsbExport(spaced.toFile(), table.toFile()).save(REPORT);
+            String onEscapedPath = new GearUsbExport(spaced.toFile(), table.toFile(), STANDARD).save(REPORT);
             require(Arrays.equals(Files.readAllBytes(spacedPort.resolve(onEscapedPath)), REPORT.getBytes(StandardCharsets.UTF_8)),
                     "match kernel-escaped mount paths; tests also run from a source folder with spaces");
 
             write(table, mount(port1, 91, "rw", "vfat"));
             Path scoped = Files.createDirectories(port1.resolve("Android/data/one.ndash/files"));
             Path internal = Files.createDirectories(scratch.resolve("internal/Android/data/one.ndash/files"));
+            Files.createDirectories(port1.resolve("Android/data/" + PREVIEW + "/files"));
             Files.setPosixFilePermissions(port1, PosixFilePermissions.fromString("r-x------"));
             try {
                 if (!Files.isWritable(port1)) {
@@ -112,6 +122,14 @@ final class GearUsbExportTest {
                     }
                     require(scoped.toFile().list().length == 1, "refusing nested mounts does not create a file on them");
                     System.out.println("PASS: protected-root fallback only to the original USB mount.");
+                    write(table, mount(port1, 91, "rw", "vfat"));
+                    verifyPreviewFallback(scratch, table, port1, scoped, name, drive, csv.toByteArray());
+                    try {
+                        usb.save(REPORT, () -> new File[]{port1.resolve("Android/data/" + PREVIEW + "/files").toFile()});
+                        throw new AssertionError("regular app must not export to the preview directory");
+                    } catch (GearUsbExport.Failure expected) {
+                        require(expected.getMessage().contains("permission denied"), "regular app rejects sibling folder");
+                    }
                 } else System.out.println("SKIP: protected-root fallback; test UID can still write to the protected fixture.");
             } finally {
                 Files.setPosixFilePermissions(port1, PosixFilePermissions.fromString("rwx------"));
@@ -122,6 +140,40 @@ final class GearUsbExportTest {
             }
         }
         System.out.println("PASS: exact new USB files, valid CSV names, and unmounted/read-only/ambiguous mount refusals.");
+    }
+
+    private static void verifyPreviewFallback(Path storage, Path table, Path port, Path stable, String stableFile,
+                                              Timeline trace, byte[] csv) throws Exception {
+        String folder = "Android/data/" + PREVIEW + "/files/";
+        Path preview = port.resolve(folder);
+        require(Files.isDirectory(preview), "preview fixture directory exists");
+        GearUsbExport exporter = new GearUsbExport(storage.toFile(), table.toFile(), PREVIEW);
+        String report;
+        try {
+            report = exporter.save(REPORT, () -> new File[]{preview.toFile()});
+        } catch (IOException rejected) {
+            throw new AssertionError("Preview must export to its own framework-provided folder when the USB root is protected", rejected);
+        }
+        require(report.startsWith(folder + "NDash-gear-feedback-")
+                        && Arrays.equals(Files.readAllBytes(port.resolve(report)), REPORT.getBytes(StandardCharsets.UTF_8)),
+                "report saved under the preview ID with its exact bytes");
+        GearUsbExport.AppDirectories candidates = () -> new File[]{stable.toFile(), preview.toFile()};
+        for (String kind : new String[]{"drive", "run"}) {
+            String name = exporter.saveCsv("NDash-" + kind + "-1700000000000.csv", trace, candidates);
+            require(name.startsWith(folder + "NDash-" + kind + "-1700000000000-")
+                            && Arrays.equals(Files.readAllBytes(port.resolve(name)), csv),
+                    "the shared " + kind + " writer uses the exact preview destination and CSV bytes");
+        }
+        try {
+            exporter.save(REPORT, () -> new File[]{stable.toFile()});
+            throw new AssertionError("preview must not export to the regular app's directory");
+        } catch (GearUsbExport.Failure expected) {
+            require(expected.getMessage().contains("permission denied"), "wrong app folder still fails closed");
+        }
+        require(stable.toFile().list().length == 1 && preview.toFile().list().length == 3
+                        && Arrays.equals(Files.readAllBytes(port.resolve(stableFile)), REPORT.getBytes(StandardCharsets.UTF_8)),
+                "the preview does not change the regular app's USB directory");
+        System.out.println("PASS: protected-root preview report, drive and run exports use only the preview package directory.");
     }
 
     private static void refuses(GearUsbExport usb, String label) throws Exception {

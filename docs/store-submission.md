@@ -4,24 +4,26 @@
 | --- | --- |
 | Package | NDash |
 | ID | `one.ndash` |
-| Version | `0.3.7` |
+| Version | `0.4.0` (Android build 33) |
 | Short description | Read-only performance gauges, drag timing and logs |
 | Repository | `https://github.com/MDVibeCode7/NDash` |
 | OS / vehicle filters | `os=any`, `models=any` |
-| Upload | [`one.ndash-0.3.7-nemesis-package.zip`](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.7/one.ndash-0.3.7-nemesis-package.zip) |
-| USB test | [`one.ndash-0.3.7-nemesis-usb.zip`](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.7/one.ndash-0.3.7-nemesis-usb.zip) |
+| Store upload | `one.ndash-0.4.0-nemesis-package.zip` |
+| Store icon | `icon.png` embedded in the inner ZIP, declared as `favicon=icon.png` in descriptor `version=1.2`.[1] |
+| Parked USB test | `one.ndash-0.4.0-nemesis-usb.zip` |
 
 ### Before submitting
 
-- [ ] Confirm the distribution repository and downloads are publicly accessible at `https://github.com/MDVibeCode7/NDash`.
-- [ ] On a stable reference head unit, remove the old Strip Trial helper if present. While parked, install from USB, check launch, available signals, all three tabs, settings and the on-screen shift preview. Check a normal uninstall and that the head unit returns to its previous state. The Store asks package authors to test install, use and removal on a head unit.[3]
-- [ ] Compare distance timing with an independent reference at a closed course before claiming timing accuracy. An emulator fixture verifies the app logic, not actual distance or speed calibration.
-- [ ] Record the 0.3.7 head-unit check, including automatic DCT readout during ordinary drive-program changes and the saved drive/run and volunteer report exports on a separate storage-only USB drive. The `any` filters are not evidence of compatibility beyond what was checked.[1][3]
-- [ ] Use **Submit a new package** at [portal.xwtk.cloud/nemesis](https://portal.xwtk.cloud/nemesis/). Give the public HTTPS repository URL and upload the **inner** package ZIP. The outer USB ZIP is for local install, not the Store upload. Check the parsed fields before choosing **Submit for approval**.[1][3]
+- [ ] Complete the parked install, use, and removal check on a supported head unit. Back up wanted drives and runs first: the documented NEMESIS update path uninstalls the old APK before installing the new one.[1] The Store asks package authors to test install, use, and uninstall on real hardware.[2]
+- [ ] Verify all dashboard tabs, the local clock, the graph controls, and a short saved Drive Log exported to a separate storage-only USB stick. Verify that the optional Octane tile still shows no ECU reading and check a short, parked Octane capture and USB export. Note the exact vehicle and SW Info. Do not treat `os=any` and `models=any` as feature coverage.
+- [ ] Check that the NDash icon appears in the head unit's app list and in NEMESIS My Packages. Use NEMESIS 1.17 or later, which supports descriptor 1.2.[3]
+- [ ] Use the matching signed APK, source, and checksum from the prepared asset set. The listing icon is in the inner ZIP itself. Confirm the repository and releases are accessible if publishing; do not upload the USB wrapper or the source ZIP to the Store.
+- [ ] After publication is approved and if the package is already listed, use **Submit new version** on the existing `one.ndash` listing in [the Store portal](https://portal.xwtk.cloud/nemesis/). Upload the inner ZIP unchanged. The existing version remains listed until the new version is approved.[2]
 
-NDash 0.3.7 is a prerelease pending head-unit validation. GitHub publication is separate from NEMESIS Store submission.
+GitHub release publication and NEMESIS Store approval are separate. Neither is implied by passing off-car tests. Use `v0.4.0` and mark it as Latest when publishing the approved files.
 
 ## Sources
 
-[1] https://raw.githubusercontent.com/xwtk/hmg_nemesis/main/05-Packages.md — NEMESIS 05-Packages.md
-[3] https://raw.githubusercontent.com/xwtk/hmg_nemesis/main/08-Submit-a-Package.md — NEMESIS 08-Submit-a-Package.md
+[1] https://github.com/xwtk/hmg_nemesis/wiki/Packages — NEMESIS packages
+[2] https://github.com/xwtk/hmg_nemesis/wiki/Submit-a-Package — Submit a Package to the NEMESIS Package Store
+[3] https://github.com/xwtk/hmg_nemesis/wiki/NEMESIS-Documentation#117 — Descriptor 1.2 in NEMESIS 1.17

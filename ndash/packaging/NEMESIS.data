@@ -1,12 +1,13 @@
 [nemesis]
-version=1.1
+version=1.2
 id=one.ndash
+favicon=icon.png
 name=NDash
 type=application
-package-version=0.3.7
+package-version=0.4.0
 short-desc=Read-only performance gauges, drag timing and logs
-detailed-desc=Street, Track and Drag gauges, five themes, a shift cue, acceleration estimates, and local history. Opt-in drive reports can be saved to USB where available. Read-only telemetry. Automatic DCT selector on tested firmware only.
-changelog=Automatic DCT M1-M8, Park fix and direct USB exports
+detailed-desc=Read-only Gen5W gauges, seven themes, 30-minute graphs and direct USB export. Optional 6MT test records evidence only; no manual gear display. Octane Learning preview has no live status.
+changelog=N Inspired, N Circuit, and optional 6MT signal test
 os=any
 models=any
 depends=!one.ndash.striptrial

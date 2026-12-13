@@ -26,6 +26,14 @@ final class PerformanceHistory implements Timeline {
     }
 
     void add(long now, Frame frame) {
+        long cutoff = now - windowMs;
+        // Samples arrive in timestamp order, so expiration only removes a prefix.
+        while (size > 0) {
+            int oldest = slot(0);
+            if (timestamps[oldest] >= cutoff) break;
+            samples[oldest] = null;
+            size--;
+        }
         timestamps[next] = now;
         samples[next] = frame;
         next = (next + 1) % samples.length;
@@ -44,9 +52,9 @@ final class PerformanceHistory implements Timeline {
 
     SessionLog.Data snapshot(long minTime) {
         SessionLog.Data result = new SessionLog.Data();
-        for (int i = 0; i < size; i++) {
+        for (int i = lowerBound(minTime); i < size; i++) {
             int slot = slot(i);
-            if (timestamps[slot] >= minTime) result.add(new SessionLog.Sample(timestamps[slot], samples[slot]));
+            result.add(new SessionLog.Sample(timestamps[slot], samples[slot]));
         }
         return result;
     }

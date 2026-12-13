@@ -78,14 +78,35 @@ final class FactoryNModeFeed {
                 : session.selector.dashboardReadout(now, legacy, fresh, parkConfirmed);
     }
 
-    void observePark(long now) {
-        if (session != null) session.selector.observePark(now);
+    void stopDctPreview() { if (session != null) session.dctPreview.stop(); }
+
+    DctSelectorPreview.Sample dctPreview(long now, float legacy) {
+        Session current = session;
+        if (current == null || current.closed || current.selector.supportsFirmware()) return DctSelectorPreview.Sample.OFF;
+        return current.dctPreview.sample(now, legacy);
     }
+
+    void updateDctPreviewPark(long parkObservedAt) {
+        Session current = session;
+        if (current != null && !current.closed && !current.selector.supportsFirmware()) current.dctPreview.updatePark(parkObservedAt);
+    }
+
+    void observePark(long now) { if (session != null) session.selector.observePark(now); }
 
     ConfirmedDctSelector.Detection selectorDetection() {
         if (session != null) return session.selector.detection();
         return ConfirmedDctSelector.matchesFirmware(Build.PRODUCT, Build.VERSION.INCREMENTAL)
                 ? ConfirmedDctSelector.Detection.WAITING : ConfirmedDctSelector.Detection.UNSUPPORTED;
+    }
+
+    String selectorStatus(long now) {
+        Session current = session;
+        if (current != null) {
+            if (current.closed) return "Factory gear data unavailable · " + current.status;
+            return current.selector.compatibilityStatus(now);
+        }
+        ConfirmedDctSelector.Detection detection = selectorDetection();
+        return detection == ConfirmedDctSelector.Detection.UNSUPPORTED ? ConfirmedDctSelector.UNKNOWN_WATCHING : detection.caption;
     }
 
     void sampleFeedback(long now, float rawSelector, float rawPark, float kmh, Frame extra, float legacy, boolean parkConfirmed) {
@@ -95,6 +116,21 @@ final class FactoryNModeFeed {
         ConfirmedDctSelector.Diagnostic diagnostic = session == null || extra == null ? null
                 : session.selector.diagnostic(now, legacy, !Float.isNaN(legacy), parkConfirmed);
         feedback.poll(now, rawSelector, rawPark, kmh, rpm, age, extra, diagnostic);
+    }
+
+    void sampleOctane(long now, Frame hscan, long hscanAt) {
+        Session current = session;
+        TimedFrame observation = current == null || current.closed ? null : current.power;
+        feedback.pollOctane(now, hscan, hscanAt,
+                observation == null ? PerformanceTelemetry.vehicleUnavailable() : observation.frame,
+                observation == null ? -1 : observation.timestamp);
+    }
+
+    void sampleManual(long now, float kmh, long speedAt) {
+        Session current = session;
+        TimedFrame observation = current == null || current.closed ? null : current.manualPower;
+        feedback.pollManual(now, kmh, speedAt, observation == null ? Float.NaN : observation.frame.get(Metric.RPM),
+                observation == null ? -1 : observation.receivedNs / 1_000_000L);
     }
 
     ShiftPattern.Cue shiftCue(ShiftLight setting, ShiftPattern pattern, long now) {
@@ -141,11 +177,12 @@ final class FactoryNModeFeed {
     private static final class TimedFrame {
         final Frame frame;
         final int packetLength;
-        final long timestamp;
+        final long timestamp, receivedNs;
 
-        TimedFrame(Frame frame, byte[] packet, long timestamp) {
+        TimedFrame(Frame frame, byte[] packet, long timestamp, long receivedNs) {
             this.frame = frame;
             this.timestamp = timestamp;
+            this.receivedNs = receivedNs;
             packetLength = packet == null ? 0 : packet.length;
         }
     }
@@ -154,6 +191,7 @@ final class FactoryNModeFeed {
         volatile boolean closed;
         volatile String status = "Checking N Mode feed";
         volatile TimedFrame power;
+        private volatile TimedFrame manualPower;
         volatile TemperatureSamples temperatures = TemperatureSamples.EMPTY;
         volatile float peakBoost = Float.NaN;
         private final NModeOutput output = new NModeOutput();
@@ -164,6 +202,7 @@ final class FactoryNModeFeed {
         private final GearFeedback feedback;
         private final ConfirmedDctSelector selector = new ConfirmedDctSelector(
                 ConfirmedDctSelector.matchesFirmware(Build.PRODUCT, Build.VERSION.INCREMENTAL));
+        private final DctSelectorPreview dctPreview = new DctSelectorPreview();
         private Runnable onUpdate;
         private boolean notificationPending;
         private final Runnable notification = new Runnable() {
@@ -183,16 +222,24 @@ final class FactoryNModeFeed {
             this.feedback = feedback;
         }
 
-        synchronized void acceptPower(byte[] packet) {
-            if (closed) return;
-            long now = SystemClock.elapsedRealtime();
-            Frame readings = PerformanceTelemetry.nModePower(packet);
-            output.acceptPower(packet, readings.get(Metric.RPM), now);
-            health.observe(readings, now);
-            health.observe(output.readings(now), now);
-            peakBoost = PerformanceTelemetry.retainPeak(peakBoost, readings.get(Metric.BOOST));
-            power = new TimedFrame(readings, packet, now);
-            notifyChanged();
+        void acceptPower(byte[] packet) {
+            long receivedNs = SystemClock.elapsedRealtimeNanos();
+            synchronized (this) {
+                if (closed) return;
+                long now = SystemClock.elapsedRealtime();
+                Frame readings = PerformanceTelemetry.nModePower(packet);
+                output.acceptPower(packet, readings.get(Metric.RPM), now);
+                health.observe(readings, now);
+                health.observe(output.readings(now), now);
+                peakBoost = PerformanceTelemetry.retainPeak(peakBoost, readings.get(Metric.BOOST));
+                TimedFrame observation = new TimedFrame(readings, packet, now, receivedNs);
+                power = observation;
+                // For the 6MT sampler only: a newer malformed observation is still a gap, not a held RPM.
+                TimedFrame previous = manualPower;
+                // Compare before rounding; an older callback can complete last within the same report millisecond.
+                if (previous == null || receivedNs > previous.receivedNs) manualPower = observation;
+                notifyChanged();
+            }
         }
 
         synchronized void acceptFriction(byte[] packet) {
@@ -211,12 +258,19 @@ final class FactoryNModeFeed {
             notifyChanged();
         }
 
-        synchronized void acceptSelector(byte[] packet) {
-            if (closed) return;
-            long now = SystemClock.elapsedRealtime();
-            boolean changed = selector.accept(packet, now);
-            if (feedback.active()) feedback.packet(now, packet);
-            if (changed) notifyChanged();
+        void acceptSelector(byte[] packet) {
+            // Snapshot the consent scope and cached poll before waiting behind another receive event.
+            ManualGearCapture manualScope = feedback.manualTestScope();
+            DctSelectorPreview.ParkSnapshot parkAtReceive = dctPreview.parkSnapshot();
+            long receivedAt = SystemClock.elapsedRealtime();
+            synchronized (this) {
+                if (closed) return;
+                long now = SystemClock.elapsedRealtime();
+                boolean changed = selector.accept(packet, now);
+                if (!selector.supportsFirmware() && dctPreview.accept(packet, receivedAt, parkAtReceive, now)) changed = true;
+                if (feedback.active()) feedback.packet(now, receivedAt, packet, manualScope);
+                if (changed) notifyChanged();
+            }
         }
 
         GearFeedback.ModeScope modeScope(long now) {
@@ -247,6 +301,7 @@ final class FactoryNModeFeed {
 
         synchronized void detach() {
             closed = true;
+            dctPreview.stop();
             onUpdate = null;
             main.removeCallbacks(notification);
         }
@@ -279,7 +334,10 @@ final class FactoryNModeFeed {
         }
 
         void unregister() {
-            closed = true;
+            synchronized (this) {
+                closed = true;
+                dctPreview.stop();
+            }
             if (registration == null) return;
             try {
                 registration.unregister();

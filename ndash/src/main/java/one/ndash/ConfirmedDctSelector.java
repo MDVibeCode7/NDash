@@ -3,7 +3,9 @@ package one.ndash;
 /** Display-only DCT selector for the owner-validated Canadian Gen5W firmware. */
 final class ConfirmedDctSelector {
     static final long DISPLAY_AGE_MS = 500;
-    private static final int M_MODE_CANDIDATE = 8;
+    static final int M_MODE_CANDIDATE = 8;
+    static final String UNKNOWN_WATCHING = "Waiting for factory gear data · M1–M8 not verified on this firmware";
+    private static final String UNKNOWN_NO_FRESH = "No fresh factory gear data · M1–M8 not verified on this firmware";
 
     /** Presentation only. These labels are never encoded as selector samples or written to drive logs. */
     enum Readout {
@@ -45,6 +47,8 @@ final class ConfirmedDctSelector {
     private int manualTarget;
     private boolean parkCorroborated;
     private Detection detection;
+    private int shapeLength, captionLength;
+    private String shapeCaption;
 
     ConfirmedDctSelector(boolean matched) {
         this.matched = matched;
@@ -56,8 +60,14 @@ final class ConfirmedDctSelector {
     }
 
     synchronized boolean accept(byte[] packet, long now) {
-        if (!matched || now < 0 || now < observedAt) return false;
-        int next = packet != null && packet.length == 41 ? packet[19] & 255 : -1;
+        if (now < 0 || now < observedAt) return false;
+        if (!matched) {
+            // Session-only receive evidence. Never decode contents or qualify DCT on packet length.
+            shapeLength = packet == null ? 0 : packet.length;
+            observedAt = now;
+            return false;
+        }
+        int next = primaryCode(packet);
         int target = next == M_MODE_CANDIDATE ? agreedTarget(packet) : 0;
         boolean changed = next != primary || target != manualTarget || now - observedAt >= DISPLAY_AGE_MS;
         observedAt = now;
@@ -66,7 +76,10 @@ final class ConfirmedDctSelector {
         return changed;
     }
 
-    private static int agreedTarget(byte[] packet) {
+    static int primaryCode(byte[] packet) { return packet != null && packet.length == 41 ? packet[19] & 255 : -1; }
+
+    /** Only called after primaryCode has accepted the exact packet shape. */
+    static int agreedTarget(byte[] packet) {
         // Only the observed type/confirmation pattern. Temperature word validity is independent.
         if ((packet[38] & 255) != 8 || (packet[39] & 255) != 1) return 0;
         int target = packet[14] & 255, alternate = packet[13] & 255;
@@ -76,6 +89,17 @@ final class ConfirmedDctSelector {
     boolean supportsFirmware() { return matched; }
 
     synchronized Detection detection() { return detection; }
+
+    synchronized String compatibilityStatus(long now) {
+        if (matched) return detection.caption;
+        if (observedAt < 0) return UNKNOWN_WATCHING;
+        if (shapeLength == 0 || now < observedAt || now - observedAt >= DISPLAY_AGE_MS) return UNKNOWN_NO_FRESH;
+        if (captionLength != shapeLength) {
+            captionLength = shapeLength;
+            shapeCaption = "Factory gear data received (" + shapeLength + " bytes) · M1–M8 not verified on this firmware";
+        }
+        return shapeCaption;
+    }
 
     /** Identity of one accepted profile callback, including repeated callbacks in the same millisecond. */
     static final class ProfileEvent {

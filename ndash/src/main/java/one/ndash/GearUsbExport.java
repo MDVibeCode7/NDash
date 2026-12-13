@@ -18,9 +18,9 @@ import java.util.Locale;
 final class GearUsbExport {
     private static final String PART_SUFFIX = ".part";
     private static final String[] USB_PORTS = {"usb0", "usb1", "usb2"};
-    private static final String APP_USB_FOLDER = "Android/data/one.ndash/files";
     private final File storage;
     private final MountTable mounts;
+    private final String appUsbFolder;
 
     interface MountTable { BufferedReader open() throws IOException; }
     interface AppDirectories { File[] list(); }
@@ -41,20 +41,26 @@ final class GearUsbExport {
         }
     }
 
-    GearUsbExport() { this(new File("/storage"), new File("/proc/self/mountinfo")); }
-    GearUsbExport(File storage, File mountInfo) {
-        this(storage, () -> new BufferedReader(new FileReader(mountInfo)));
+    GearUsbExport(String packageName) { this(new File("/storage"), new File("/proc/self/mountinfo"), packageName); }
+    GearUsbExport(File storage, File mountInfo, String packageName) {
+        this(storage, () -> new BufferedReader(new FileReader(mountInfo)), packageName);
     }
-    GearUsbExport(File storage, MountTable mounts) {
+    GearUsbExport(File storage, MountTable mounts, String packageName) {
+        if (packageName == null || !packageName.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) {
+            throw new IllegalArgumentException("Invalid Android package name");
+        }
         this.storage = storage;
         this.mounts = mounts;
+        appUsbFolder = "Android/data/" + packageName + "/files";
     }
 
     String save(String report) throws IOException { return save(report, () -> null); }
 
     String save(String report, AppDirectories appDirectories) throws IOException {
         byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
-        return export("NDash-gear-feedback-", ".txt", out -> out.write(bytes), appDirectories);
+        String prefix = OctaneEvidence.isReport(report) ? "NDash-octane-test-"
+                : ManualGearCapture.isReport(report) ? "NDash-6MT-test-" : "NDash-gear-feedback-";
+        return export(prefix, ".txt", out -> out.write(bytes), appDirectories);
     }
 
     String saveCsv(String filename, Timeline trace, AppDirectories appDirectories) throws IOException {
@@ -74,7 +80,7 @@ final class GearUsbExport {
             if (!rootFailure.useAppDirectory) throw rootFailure;
             File scoped = appDirectory(drive, appDirectories);
             if (scoped == null) throw rootFailure;
-            return APP_USB_FOLDER + "/" + copy(drive, scoped, prefix, extension, content);
+            return appUsbFolder + "/" + copy(drive, scoped, prefix, extension, content);
         }
     }
 
@@ -85,7 +91,7 @@ final class GearUsbExport {
         catch (RuntimeException unavailable) { return null; }
         requireSameMount(drive);
         if (candidates == null) return null;
-        File expected = new File(drive.root, APP_USB_FOLDER);
+        File expected = new File(drive.root, appUsbFolder);
         if (!expected.isDirectory() || !expected.equals(expected.getCanonicalFile())) return null;
         for (File entry : candidates) {
             if (entry != null && expected.equals(entry.getCanonicalFile())) return expected;
