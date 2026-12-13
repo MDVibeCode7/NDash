@@ -2,11 +2,17 @@
 
 **A read-only performance dashboard for Hyundai Standard Gen5W.** NDash runs on the factory head unit with NEMESIS. It reads available factory data without an OBD adapter, a phone, or an internet connection. It does not tune the car, operate Launch Control, or change the factory lighting.
 
+<p align="center">
+  <a href="https://buymeacoffee.com/mdvibecode7"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&amp;logo=buymeacoffee&amp;logoColor=black" alt="Buy me a coffee to support NDash"></a>
+</p>
+
 [Download the 0.3.7 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.3.7/one.ndash-0.3.7-nemesis-usb.zip) · [Compatibility](COMPATIBILITY.md) · [Inspect the source](#inspect-the-source) · [Report a bug](https://github.com/MDVibeCode7/NDash/issues/new?template=bug-report.yml) · [What's new](CHANGELOG.md)
 
 **0.3.7 prerelease.** Adds automatic DCT M1–M8 on the reference Canadian firmware and direct USB export for saved drives, runs, and volunteer reports. The signed build passed emulator testing. Its drive-program transition behavior still needs a check on the head unit. Six-speed manual gear numbers are not yet supported.
 
 ![NDash Street dashboard in N Carbon, with illustrative telemetry](docs/screenshots/n-carbon.png)
+
+> ☕ **Enjoying NDash?** It's free and open source. If you'd like to help me keep testing fixes and making updates, you can [buy me a coffee](https://buymeacoffee.com/mdvibecode7). Thanks for using NDash!
 
 ## Three dashboards
 
