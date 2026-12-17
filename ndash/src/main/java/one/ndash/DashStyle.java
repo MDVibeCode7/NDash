@@ -28,9 +28,10 @@ final class DashStyle {
 
     private final Context context;
     final DashboardPalette theme;
+    final ShiftLab shiftLab;
     final float redline;
     private final float density;
-    private final boolean nMode;
+    private final boolean nMode, settingsControls;
 
     DashStyle(Context context, DashboardTheme theme) {
         this(context, theme, RpmRedline.DEFAULT_RPM);
@@ -41,8 +42,18 @@ final class DashStyle {
     }
 
     DashStyle(Context context, DashboardPalette theme, int redlineRpm) {
+        this(context, theme, redlineRpm, null);
+    }
+
+    DashStyle(Context context, DashboardPalette theme, int redlineRpm, ShiftLab shiftLab) {
+        this(context, theme, redlineRpm, shiftLab, false);
+    }
+
+    DashStyle(Context context, DashboardPalette theme, int redlineRpm, ShiftLab shiftLab, boolean settingsControls) {
+        this.settingsControls = settingsControls;
         this.context = context;
         this.theme = theme;
+        this.shiftLab = shiftLab;
         redline = RpmRedline.fraction(redlineRpm);
         nMode = !theme.custom && theme.preset == DashboardTheme.N_MODE_INSPIRED;
         density = context.getResources().getDisplayMetrics().density;
@@ -85,14 +96,15 @@ final class DashStyle {
         Button button = new Button(context);
         button.setText(value);
         button.setAllCaps(false);
-        button.setTextSize(15);
+        button.setTextSize(settingsControls ? 17 : 15);
         button.setTextColor(theme.text);
         button.setTypeface(TITLE);
         button.setPadding(dp(14), 0, dp(14), 0);
         button.setMinimumWidth(dp(48));
         button.setMinWidth(dp(48));
-        button.setMinimumHeight(dp(48));
-        button.setMinHeight(dp(48));
+        int height = dp(settingsControls ? 54 : 48);
+        button.setMinimumHeight(height);
+        button.setMinHeight(height);
         button.setGravity(Gravity.CENTER);
         button.setBackground(selectable());
         button.setOnClickListener(listener);

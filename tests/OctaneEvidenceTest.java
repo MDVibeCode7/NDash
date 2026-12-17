@@ -22,6 +22,9 @@ final class OctaneEvidenceTest {
 
     public static final class FixtureApi {
         static { if (System.nanoTime() != 0) throw new AssertionError("metadata scan must not initialize API"); }
+        public int getFAC_AD_KNK() { throw new AssertionError("must not invoke learned factor getter"); }
+        public int getBoostTarget() { throw new AssertionError("must not invoke target pressure getter"); }
+        public int getTurboBoost() { throw new AssertionError("measured boost is not target pressure"); }
         public int getFuelLevel() { throw new AssertionError("must not invoke getters"); }
         public int getFuelType() { throw new AssertionError("fuel category is not a candidate"); }
         public int getKnockRetard() { throw new AssertionError("must not invoke timing getters"); }
@@ -37,6 +40,7 @@ final class OctaneEvidenceTest {
 
     public static void main(String[] args) throws IOException {
         metadataNamesAreNotReadings();
+        monitorShowsOnlyFreshContextFromTheCorrectSource();
         currentPollMustConfirmStoppedAndIndependentPark();
         observationsAtConsentTickAreUnknown();
         modeAndCalibrationAreBoundedUserNotes();
@@ -50,9 +54,35 @@ final class OctaneEvidenceTest {
     private static void metadataNamesAreNotReadings() {
         ClassLoader loader = OctaneEvidenceTest.class.getClassLoader();
         String names = OctaneEvidence.inspectApi(loader, FixtureApi.class.getName());
-        require(names.equals("getFuelLevel,getKnockRetard"), "only relevant read-shaped method names: " + names);
+        require(names.equals("getBoostTarget,getFAC_AD_KNK,getFuelLevel,getKnockRetard"), "factor and target are leads, not measured boost or callable getters: " + names);
         require(OctaneEvidence.inspectApi(loader, "invalid.FixtureNotInstalled").equals("not_visible"), "missing OEM library is explicit");
         require(OctaneEvidence.inspectApi(loader, Object.class.getName()).equals("no_matching_names"), "visible interface need not expose a candidate");
+    }
+
+    private static void monitorShowsOnlyFreshContextFromTheCorrectSource() {
+        long now = 20_000;
+        Frame road = Frame.fromValues(new Metric[]{Metric.SPEED, Metric.PEDAL_INPUT, Metric.BOOST}, new float[]{0, 0, 30});
+        Frame power = Frame.fromValues(new Metric[]{Metric.RPM, Metric.BOOST, Metric.SPEED, Metric.PEDAL_INPUT},
+                new float[]{800, 0, 90, 200});
+        OctaneEvidence.LiveSample same = new OctaneEvidence.LiveSample(now, road, now - 499, power, now);
+        require(same.value(Metric.SPEED) == 0 && same.value(Metric.PEDAL_INPUT) == 0, "actual stationary and zero-pedal samples stay zero");
+        require(same.value(Metric.BOOST) == 0 && same.value(Metric.RPM) == 800, "power values come from one callback, not HSCAN");
+        require(!same.expired(Metric.BOOST) && Float.isNaN(same.value(Metric.BATTERY_CHARGE)), "only approved channels enter the monitor");
+
+        OctaneEvidence.LiveSample stalePower = new OctaneEvidence.LiveSample(now, road, now, power, now - 500);
+        require(Float.isNaN(stalePower.value(Metric.BOOST)) && stalePower.expired(Metric.BOOST)
+                && stalePower.value(Metric.SPEED) == 0, "power expires at the capture cutoff without expiring road values");
+        OctaneEvidence.LiveSample staleRoad = new OctaneEvidence.LiveSample(now, road, now - 500, POWER, now - 1);
+        require(Float.isNaN(staleRoad.value(Metric.SPEED)) && staleRoad.expired(Metric.SPEED)
+                && staleRoad.value(Metric.BOOST) == 12.5f, "HSCAN expiry does not hide current power");
+
+        OctaneEvidence.LiveSample missing = new OctaneEvidence.LiveSample(now, road, -1, RPM_ONLY, now);
+        require(Float.isNaN(missing.value(Metric.PEDAL_INPUT)) && !missing.expired(Metric.PEDAL_INPUT), "unavailable HSCAN is not stale or zero");
+        require(Float.isNaN(missing.value(Metric.BOOST)) && !missing.expired(Metric.BOOST) && missing.value(Metric.RPM) == 2400,
+                "a missing boost field is not zero, even with current RPM");
+        OctaneEvidence.LiveSample future = new OctaneEvidence.LiveSample(now, HSCAN, now + 1, POWER, now + 1);
+        require(Float.isNaN(future.value(Metric.SPEED)) && !future.expired(Metric.SPEED)
+                && Float.isNaN(future.value(Metric.RPM)) && !future.expired(Metric.RPM), "future values are unknown, not stale");
     }
 
     private static OctaneEvidence startWithUnknownNotes(GearFeedback run, OctaneEvidence.Phase phase, String product, String build, long now) {
@@ -142,7 +172,7 @@ final class OctaneEvidenceTest {
         run.acceptOctaneInventory(token, "HSCAN=getFuelLevel\n", start + 1200);
         run.stop(start + 1230, GearFeedback.End.BACKGROUND);
         String report = run.text();
-        require(report.startsWith("NDash Octane Test v1\napp_version=0.4.0\n"), "distinct report schema and version");
+        require(report.startsWith("NDash Octane Test v1\napp_version=0.4.1\n"), "distinct report schema and version");
         require(report.contains("\nrefuel_context=after_refuel\ntester_drive_mode=unknown\ntester_calibration=unknown\necu_learning_status=unavailable\n"),
                 "a selected context supplies no mode, calibration, or ECU reading");
         require(report.contains("\nstop=background\nrows=3\napi_inventory=names_only\nHSCAN=getFuelLevel\n"),

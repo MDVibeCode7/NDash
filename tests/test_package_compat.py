@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 PACKAGING = Path(__file__).resolve().parents[1] / "ndash/packaging"
 FAVICON = "icon.png"
+APP = "one.ndash"
 
 
 def verify_icon(data):
@@ -23,15 +24,16 @@ def verify(raw):
     assert meta.get("version") == "1.2" and meta.get("favicon") == FAVICON, "Declare the embedded Store icon using NEMESIS descriptor 1.2"
     assert meta["os"] == "any", "Use NEMESIS's literal os=any"
     assert meta["models"] == "any", "Use NEMESIS's literal models=any"
-    assert meta["id"] == "one.ndash" and meta["type"] == "application"
-    assert meta["package-version"] == "0.4.0", "The official package must report 0.4.0, not the field-test version"
-    assert "seven themes" in meta["detailed-desc"] and "6MT test" in meta["detailed-desc"], "Describe the shipped themes and evidence-only 6MT test"
+    assert meta["id"] == APP and meta["type"] == "application" and meta["name"] == "NDash", "Expected regular NDash installer"
+    assert meta["package-version"] == "0.4.1", "Distinguish this update from its previous installable version"
+    assert meta["changelog"] == "My Dash, Garage, Shift Lab and advanced volunteer logging"
+    assert all(s in meta["detailed-desc"] for s in ("Shift Lab", "Garage", "My Dash", "Share a Look", "Advanced Logger V3"))
     for key, limit in {"short-desc": 64, "changelog": 64, "detailed-desc": 256}.items():
         assert 0 < len(meta[key].encode("ascii")) <= limit, f"Invalid NEMESIS {key} length"
     assert meta["depends"] == "!one.ndash.striptrial", "Preserve the retired strip conflict check"
     assert set(descriptor.sections()) == {"nemesis", "app.0"}, "The package must remain app-only"
     assert dict(descriptor["app.0"]) == {
-        "kind": "apk", "path": "app/NDash.apk", "package": "one.ndash", "component": "one.ndash/.NDashActivity",
+        "kind": "apk", "path": "app/NDash.apk", "package": APP, "component": APP + "/.NDashActivity",
     }
     assert not {"preinstall", "postinstall", "preuninstall", "postuninstall"}.intersection(meta)
 

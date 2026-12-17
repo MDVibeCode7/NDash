@@ -12,19 +12,48 @@ import java.nio.charset.StandardCharsets;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
-/** Ordinary app-UID copy to one mounted Gen5W USB volume. Never mounts or changes permissions. */
+/** Ordinary app-UID handoff on one mounted Gen5W USB volume. Never mounts or changes permissions. */
 final class GearUsbExport {
     private static final String PART_SUFFIX = ".part";
     private static final String[] USB_PORTS = {"usb0", "usb1", "usb2"};
+    private static final int MAX_PRESETS = 32, MAX_DIRECTORY_ENTRIES = 4096;
+    private static final Pattern PRESET_BASENAME = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9 _().-]{0,119}");
     private final File storage;
     private final MountTable mounts;
     private final String appUsbFolder;
 
     interface MountTable { BufferedReader open() throws IOException; }
     interface AppDirectories { File[] list(); }
+    interface SaveGuard { void check() throws Unavailable; }
     private interface Content { void write(OutputStream out) throws IOException; }
+
+    /** Opaque selection from a list made by this exporter, on one exact mount. */
+    static final class PresetSource {
+        final String name;
+        final DashPreset.Kind kind;
+        private final GearUsbExport owner;
+        private final Mount drive;
+        private final File file;
+        private final int length;
+        private final long modified;
+
+        private PresetSource(GearUsbExport owner, Mount drive, File file, String name, DashPreset.Kind kind, int length) {
+            this.owner = owner;
+            this.drive = drive;
+            this.file = file;
+            this.name = name;
+            this.kind = kind;
+            this.length = length;
+            this.modified = file.lastModified();
+        }
+    }
 
     static final class Unavailable extends IOException {
         Unavailable(String message) { super(message); }
@@ -57,10 +86,16 @@ final class GearUsbExport {
     String save(String report) throws IOException { return save(report, () -> null); }
 
     String save(String report, AppDirectories appDirectories) throws IOException {
+        if (AdvancedLog.isReport(report)) throw new Unavailable("Use parked advanced export.");
         byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
         String prefix = OctaneEvidence.isReport(report) ? "NDash-octane-test-"
                 : ManualGearCapture.isReport(report) ? "NDash-6MT-test-" : "NDash-gear-feedback-";
         return export(prefix, ".txt", out -> out.write(bytes), appDirectories);
+    }
+
+    String saveAdvanced(String report, AppDirectories directories, SaveGuard guard) throws IOException {
+        if (!AdvancedLog.complete(report) || guard == null) throw new Unavailable("Review a completed log in Park.");
+        return export("NDash-advanced-", ".txt", out -> out.write(report.getBytes(StandardCharsets.UTF_8)), directories, guard);
     }
 
     String saveCsv(String filename, Timeline trace, AppDirectories appDirectories) throws IOException {
@@ -69,27 +104,149 @@ final class GearUsbExport {
         return export(prefix, ".csv", out -> SessionLog.exportCsv(trace, out), appDirectories);
     }
 
-    /** Returns the verified location relative to USB. Never reports an internal copy as USB. */
-    private String export(String prefix, String extension, Content content, AppDirectories appDirectories) throws IOException {
-        final Mount drive;
-        try { drive = selectedMount(); }
-        catch (Unavailable unavailable) { throw unavailable; }
-        catch (IOException | SecurityException failure) { throw new Failure("mount check", failure); }
-        try { return copy(drive, drive.root, prefix, extension, content); }
-        catch (Failure rootFailure) {
-            if (!rootFailure.useAppDirectory) throw rootFailure;
-            File scoped = appDirectory(drive, appDirectories);
-            if (scoped == null) throw rootFailure;
-            return appUsbFolder + "/" + copy(drive, scoped, prefix, extension, content);
+    String savePreset(DashPreset preset, AppDirectories appDirectories, SaveGuard parked) throws IOException {
+        if (preset == null || parked == null) throw new IOException("No authorized NDash preset to save.");
+        byte[] data = preset.bytes();
+        String prefix = preset.kind == DashPreset.Kind.LOOK ? "NDash-look-" : "NDash-mydash-";
+        try { return export(prefix, preset.kind.extension, out -> out.write(data), appDirectories, parked); }
+        catch (Unavailable | Failure checked) { throw checked; }
+        catch (IOException | SecurityException failure) { throw new Failure("preset destination", failure); }
+    }
+
+    /** Lists bounded candidates, not decoded presets. Nothing is read or applied until a choice is made. */
+    List<PresetSource> listPresets(AppDirectories appDirectories) throws IOException {
+        try {
+            Mount drive = selectedMount(null, null, true);
+            List<PresetSource> results = new ArrayList<>();
+            boolean rootReadable = collectPresets(drive, drive.root, "", results);
+            File folder = appDirectory(drive, appDirectories, true);
+            boolean scopedReadable = folder != null && collectPresets(drive, folder, appUsbFolder + "/", results);
+            requireSameMount(drive, drive.root, true);
+            if (!rootReadable && !scopedReadable) {
+                throw new Unavailable("USB folders could not be read. Try a readable storage-only drive.");
+            }
+            Collections.sort(results, (a, b) -> a.name.compareTo(b.name));
+            return Collections.unmodifiableList(results);
+        } catch (Unavailable unavailable) { throw unavailable; }
+        catch (IOException | SecurityException failure) { throw new Failure("preset listing", failure); }
+    }
+
+    private boolean collectPresets(Mount drive, File directory, String path, List<PresetSource> results) throws IOException {
+        requireSameMount(drive, directory, true);
+        // API 19 File.list() snapshots a single directory. Bound processing and results, and never recurse.
+        String[] names = directory.list();
+        requireSameMount(drive, directory, true);
+        if (names == null) return false;
+        if (names.length > MAX_DIRECTORY_ENTRIES) {
+            throw new Unavailable("Too many files in a USB folder. Use a drive with fewer files and retry.");
+        }
+        for (String name : names) {
+            DashPreset.Kind kind = presetKind(name);
+            if (kind == null) continue;
+            File file = new File(directory, name);
+            if (!file.equals(file.getCanonicalFile()) || !file.isFile() || !file.canRead()) continue;
+            long length = file.length();
+            if (length <= 0 || length > DashPreset.MAX_BYTES) continue;
+            requireSameMount(drive, file, true);
+            if (results.size() == MAX_PRESETS) {
+                throw new Unavailable("Too many NDash presets on USB. Keep only the files you want to import and retry.");
+            }
+            results.add(new PresetSource(this, drive, file, path + name, kind, (int) length));
+        }
+        return true;
+    }
+
+    private static DashPreset.Kind presetKind(String name) {
+        if (!PRESET_BASENAME.matcher(name).matches()) return null;
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (DashPreset.Kind kind : DashPreset.Kind.values()) if (lower.endsWith(kind.extension)) return kind;
+        return null;
+    }
+
+    /** Verifies the mount again around the bounded read; this method does not apply the result. */
+    DashPreset readPreset(PresetSource source) throws IOException {
+        requireSelection(source);
+        byte[] data = new byte[DashPreset.MAX_BYTES + 1];
+        int size = 0;
+        try {
+            requireSamePreset(source);
+            try (InputStream input = new FileInputStream(source.file)) {
+                requireSamePreset(source);
+                while (size < data.length) {
+                    int count = input.read(data, size, data.length - size);
+                    if (count < 0) break;
+                    if (count == 0) throw new IOException("USB preset read did not progress");
+                    size += count;
+                }
+            }
+            requireSamePreset(source);
+            if (size != source.length) throw presetChanged();
+        } catch (Unavailable unavailable) { throw unavailable; }
+        catch (IOException | SecurityException failure) { throw new Failure("preset reading", failure); }
+        DashPreset preset = DashPreset.read(source.kind, Arrays.copyOf(data, size));
+        if (preset == null) throw new IOException("Invalid NDash preset. Export it again or choose the matching file type.");
+        return preset;
+    }
+
+    /** On explicit confirmation, compare the exact previewed cosmetic code to a second bounded read. */
+    void verifyPreset(PresetSource source, DashPreset previewed) throws IOException {
+        DashPreset current = readPreset(source);
+        if (previewed == null || previewed.kind != current.kind || !Arrays.equals(previewed.bytes(), current.bytes())) {
+            throw presetChanged();
         }
     }
 
-    private File appDirectory(Mount drive, AppDirectories directories) throws IOException {
-        requireSameMount(drive);
+    /** Final, mount-table-only check before settings commit; never access the media itself on the UI thread. */
+    void verifyPresetMount(PresetSource source) throws IOException {
+        requireSelection(source);
+        requireIdentity(source.drive, mountFromTable(source.drive.root, source.file, true));
+    }
+
+    private void requireSelection(PresetSource source) throws IOException {
+        if (source == null || source.owner != this) throw new IOException("Choose a preset from this USB drive first.");
+    }
+
+    private void requireSamePreset(PresetSource source) throws IOException {
+        requireSameMount(source.drive, source.file, true);
+        if (!source.file.isFile() || source.file.length() != source.length || source.file.lastModified() != source.modified) {
+            throw presetChanged();
+        }
+    }
+
+    private static Unavailable presetChanged() { return new Unavailable("USB preset changed. Reopen the USB preset list."); }
+
+    /** Returns the verified location relative to USB. Never reports an internal copy as USB. */
+    private String export(String prefix, String extension, Content content, AppDirectories appDirectories) throws IOException {
+        return export(prefix, extension, content, appDirectories, null);
+    }
+
+    private String export(String prefix, String extension, Content content, AppDirectories appDirectories,
+                          SaveGuard parked) throws IOException {
+        final Mount drive;
+        try {
+            checkSave(parked);
+            drive = selectedMount();
+        }
+        catch (Unavailable unavailable) { throw unavailable; }
+        catch (IOException | SecurityException failure) { throw new Failure("mount check", failure); }
+        try { return copy(drive, drive.root, prefix, extension, content, parked); }
+        catch (Failure rootFailure) {
+            if (!rootFailure.useAppDirectory) throw rootFailure;
+            checkSave(parked);
+            File scoped = appDirectory(drive, appDirectories, false);
+            if (scoped == null) throw rootFailure;
+            return appUsbFolder + "/" + copy(drive, scoped, prefix, extension, content, parked);
+        }
+    }
+
+    private static void checkSave(SaveGuard parked) throws Unavailable { if (parked != null) parked.check(); }
+
+    private File appDirectory(Mount drive, AppDirectories directories, boolean readingPreset) throws IOException {
+        requireSameMount(drive, drive.root, readingPreset);
         File[] candidates;
         try { candidates = directories.list(); }
         catch (RuntimeException unavailable) { return null; }
-        requireSameMount(drive);
+        requireSameMount(drive, drive.root, readingPreset);
         if (candidates == null) return null;
         File expected = new File(drive.root, appUsbFolder);
         if (!expected.isDirectory() || !expected.equals(expected.getCanonicalFile())) return null;
@@ -99,43 +256,69 @@ final class GearUsbExport {
         return null;
     }
 
-    private String copy(Mount drive, File directory, String prefix, String extension, Content content) throws IOException {
+    private String copy(Mount drive, File directory, String prefix, String extension, Content content,
+                        SaveGuard parked) throws IOException {
+        boolean presetCopy = parked != null;
         String stage = "file creation";
         File temporary = null, target = null;
+        boolean reserved = false;
         boolean moved = false;
         boolean saved = false;
         try {
+            checkSave(parked);
             requireSameMount(drive, directory);
+            checkSave(parked);
             temporary = File.createTempFile(prefix, extension + PART_SUFFIX, directory);
             String name = temporary.getName();
             target = new File(directory, name.substring(0, name.length() - PART_SUFFIX.length()));
-            requireSameMount(drive, directory);
+            File stagingPath = presetCopy ? temporary : directory;
+            File finalPath = presetCopy ? target : directory;
+            requireSameMount(drive, stagingPath);
             if (!temporary.getCanonicalFile().equals(temporary)) throw new IOException("Unsafe temporary destination");
             stage = "file write";
             MessageDigest written = sha256();
             long length;
+            checkSave(parked);
             try (FileOutputStream output = new FileOutputStream(temporary)) {
-                requireSameMount(drive, directory);
+                requireSameMount(drive, stagingPath);
+                checkSave(parked);
                 content.write(new DigestOutputStream(output, written));
                 length = output.getChannel().position();
                 stage = "flush";
+                checkSave(parked);
                 output.getFD().sync();
             }
             stage = "file finalization";
-            requireSameMount(drive, directory);
-            if (target.exists() || !target.getCanonicalFile().equals(target) || !temporary.renameTo(target)) {
+            requireSameMount(drive, stagingPath);
+            if (presetCopy) {
+                requireSameMount(drive, finalPath);
+                checkSave(parked);
+                // Exclusive reservation also rejects dangling symlinks that File.exists() can miss.
+                if (!target.createNewFile()) throw new IOException("Could not finalize a new USB file");
+                reserved = true;
+                requireSameMount(drive, stagingPath);
+                requireSameMount(drive, finalPath);
+                if (!target.isFile() || target.length() != 0) {
+                    throw new Unavailable("USB destination changed. Retry with one USB drive.");
+                }
+            }
+            if ((!presetCopy && target.exists()) || !target.getCanonicalFile().equals(target)) {
                 throw new IOException("Could not finalize a new USB file");
             }
+            checkSave(parked);
+            if (!temporary.renameTo(target)) throw new IOException("Could not finalize a new USB file");
             moved = true;
             stage = "readback verification";
-            requireSameMount(drive, directory);
+            requireSameMount(drive, finalPath);
             if (!target.equals(target.getCanonicalFile()) || !target.isFile() || target.length() != length) {
                 throw new IOException("USB readback differs");
             }
             try (InputStream input = new FileInputStream(target)) {
+                if (presetCopy) requireSameMount(drive, finalPath);
                 if (!matches(input, length, written.digest())) throw new IOException("USB readback differs");
             }
-            requireSameMount(drive, directory);
+            requireSameMount(drive, finalPath);
+            checkSave(parked);
             saved = true;
             return target.getName();
         } catch (Unavailable unavailable) {
@@ -143,31 +326,49 @@ final class GearUsbExport {
         } catch (IOException | SecurityException failure) {
             throw new Failure(stage, failure);
         } finally {
-            if (!saved && temporary != null) removeIncomplete(drive, moved ? target : temporary);
+            if (!saved && temporary != null) {
+                removeIncomplete(drive, moved ? target : temporary, presetCopy, false);
+                if (reserved && !moved) removeIncomplete(drive, target, true, true);
+            }
         }
     }
 
-    private void removeIncomplete(Mount drive, File file) {
+    private void removeIncomplete(Mount drive, File file, boolean checkFile, boolean emptyOnly) {
         try {
-            requireSameMount(drive, file.getParentFile());
+            requireSameMount(drive, checkFile ? file : file.getParentFile());
             // Best effort only on the original mount. Never touch a newly inserted drive.
-            file.delete();
+            if (!emptyOnly || (file.isFile() && file.length() == 0)) file.delete();
         } catch (IOException | SecurityException ignored) { }
     }
 
     private void requireSameMount(Mount expected, File directory) throws IOException {
-        Mount current = selectedMount(expected.root, directory);
+        requireSameMount(expected, directory, false);
+    }
+
+    private void requireSameMount(Mount expected, File path, boolean readingPreset) throws IOException {
+        requireIdentity(expected, selectedMount(expected.root, path, readingPreset));
+        if ((!path.equals(expected.root) && !path.getPath().startsWith(expected.root.getPath() + File.separator))
+                || !path.equals(path.getCanonicalFile())) {
+            if (readingPreset) throw presetChanged();
+            throw new Unavailable("USB destination changed. Retry with one USB drive.");
+        }
+    }
+
+    private Mount selectedMount() throws IOException { return selectedMount(null, null, false); }
+
+    private static void requireIdentity(Mount expected, Mount current) throws Unavailable {
         if (!current.root.equals(expected.root) || !current.identity.equals(expected.identity)) {
             throw new Unavailable("USB drive changed. Reinsert one drive and retry.");
         }
-        if (!directory.equals(directory.getCanonicalFile())) throw new Unavailable("USB destination changed. Retry with one USB drive.");
     }
 
-    private void requireSameMount(Mount expected) throws IOException { requireSameMount(expected, expected.root); }
+    private Mount selectedMount(File originalRoot, File directory, boolean readingPreset) throws IOException {
+        Mount found = mountFromTable(originalRoot, directory, readingPreset);
+        if (!found.root.isDirectory() || !found.root.equals(found.root.getCanonicalFile())) throw unsupported(readingPreset);
+        return found;
+    }
 
-    private Mount selectedMount() throws IOException { return selectedMount(null, null); }
-
-    private Mount selectedMount(File originalRoot, File directory) throws IOException {
+    private Mount mountFromTable(File originalRoot, File directory, boolean readingPreset) throws IOException {
         String rootPrefix = originalRoot == null ? null : mountPath(originalRoot) + "/";
         String destination = directory == null ? null : mountPath(directory);
         Mount found = null;
@@ -179,6 +380,7 @@ final class GearUsbExport {
                 String point = fields[4];
                 if (rootPrefix != null && destination != null && point.startsWith(rootPrefix)
                         && (destination.equals(point) || destination.startsWith(point + "/"))) {
+                    if (readingPreset) throw new Unavailable("The USB preset path is on a separate mount. Copy presets to the USB root and retry.");
                     throw new Unavailable("The USB save folder is on a separate mount. Try another storage-only drive.");
                 }
                 for (String port : USB_PORTS) {
@@ -187,17 +389,23 @@ final class GearUsbExport {
                     if (found != null) throw new Unavailable("Multiple USB mounts found. Leave just one storage drive inserted.");
                     int separator = line.indexOf(" - ");
                     String[] tail = separator < 0 ? new String[0] : line.substring(separator + 3).split(" +");
-                    boolean writable = fields[3].equals("/") && hasFlag(fields[5], "rw") && tail.length == 3
-                            && isMediaFilesystem(tail[0]) && hasFlag(tail[2], "rw");
-                    found = new Mount(root, line, writable);
+                    boolean media = fields[3].equals("/") && tail.length == 3 && isMediaFilesystem(tail[0]);
+                    boolean mountRw = hasFlag(fields[5], "rw"), fsRw = media && hasFlag(tail[2], "rw");
+                    boolean accessible = media && (readingPreset
+                            ? (mountRw || hasFlag(fields[5], "ro")) && (fsRw || hasFlag(tail[2], "ro"))
+                            : mountRw && fsRw);
+                    found = new Mount(root, line, accessible);
                 }
             }
         }
         if (found == null) throw new Unavailable("No mounted USB drive found. Insert one and wait for the radio to recognize it.");
-        if (!found.writable || !found.root.isDirectory() || !found.root.equals(found.root.getCanonicalFile())) {
-            throw new Unavailable("That USB mount is read-only or unsupported. Try another storage-only drive.");
-        }
+        if (!found.accessible) throw unsupported(readingPreset);
         return found;
+    }
+
+    private static Unavailable unsupported(boolean readingPreset) {
+        return new Unavailable(readingPreset ? "That USB mount is not a supported storage drive. Try another drive."
+                : "That USB mount is read-only or unsupported. Try another storage-only drive.");
     }
 
     private static boolean hasFlag(String flags, String flag) { return ("," + flags + ",").contains("," + flag + ","); }
@@ -247,9 +455,9 @@ final class GearUsbExport {
     private static final class Mount {
         final File root;
         final String identity;
-        final boolean writable;
-        Mount(File root, String identity, boolean writable) {
-            this.root = root; this.identity = identity; this.writable = writable;
+        final boolean accessible;
+        Mount(File root, String identity, boolean accessible) {
+            this.root = root; this.identity = identity; this.accessible = accessible;
         }
     }
 }

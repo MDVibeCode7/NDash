@@ -40,6 +40,7 @@ final class LiveDashboard extends LinearLayout {
     private final GaugeViews.Arc tach;
     private final GaugeViews.Arc boost;
     private final ShiftLamp shiftLamp;
+    private final ShiftAccent shiftAccent;
     private final SelectorReadout selector;
     private View tachAction;
     private View boostAction;
@@ -65,7 +66,8 @@ final class LiveDashboard extends LinearLayout {
         int forceHeight = low ? 112 : 129;
 
         tach = new GaugeViews.Arc(context, style, units.get(Metric.RPM), true);
-        shiftLamp = new ShiftLamp(context, style);
+        shiftLamp = new ShiftLamp(context, style, false);
+        shiftAccent = new ShiftAccent(context, style);
         boost = layout.focus(true) == Focus.BOOST ? new GaugeViews.Arc(context, style, units.get(Metric.BOOST), false) : null;
         boostPeak = style.label("Peak  —", 15, style.theme.dim);
         boostPeak.setGravity(Gravity.CENTER);
@@ -157,7 +159,8 @@ final class LiveDashboard extends LinearLayout {
         style.below(tile, style.rule(style.theme.accent), 0, 1);
         titleRow(tile, "ENGINE", units.get(Metric.RPM), shiftLamp);
         style.fill(tile, tach);
-        return tile;
+        return style.shiftLab != null && style.shiftLab.placement != ShiftLab.Placement.BADGE
+                ? shiftAccent.layer(tile, -1) : tile;
     }
 
     private View heroNumber(Metric metric, String name, String sublabel, float size, int color) {
@@ -289,6 +292,7 @@ final class LiveDashboard extends LinearLayout {
     void show(Frame frame, Timeline.Peaks peaks, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
               ConfirmedDctSelector.Readout gear) {
         shiftLamp.show(shift);
+        shiftAccent.show(shift);
         selector.show(gear);
         for (Tile tile : tiles) {
             TemperatureSamples.Reading temp = temperatures.forMetric(tile.metric);

@@ -187,11 +187,12 @@ final class FactoryTelemetryFeed {
 
         String describe() {
             float position = frame.get(Metric.GEAR_SELECTOR);
-            float charge = frame.get(Metric.BATTERY_CHARGE);
+            String chargeNote = battery.raw == 0 ? "unavailable (possible factory default)"
+                    : Float.isNaN(frame.get(Metric.BATTERY_CHARGE)) ? "out of range" : null;
             return "Selector: " + describe(selector, Float.isNaN(position) ? "not confirmed" : null)
                     + "\nPark confirmation: " + describe(park, null)
                     + "\nShown position: " + PerformanceTelemetry.Unit.SELECTOR.display(position)
-                    + "\n\n12V charge: " + describe(battery, Float.isNaN(charge) ? "out of range" : null);
+                    + "\n\n12V charge: " + describe(battery, chargeNote);
         }
 
         String selectorLine() {

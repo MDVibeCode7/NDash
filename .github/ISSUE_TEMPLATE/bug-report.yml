@@ -10,7 +10,7 @@ body:
     id: ndash-version
     attributes:
       label: NDash version
-      placeholder: "0.3.0"
+      placeholder: "0.4.1"
     validations:
       required: true
   - type: input

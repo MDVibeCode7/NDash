@@ -18,6 +18,7 @@ if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] ||
    ! grep -Fxq 'version=1.2' "$descriptor" ||
    ! grep -Fxq "favicon=$favicon" "$descriptor" ||
    ! grep -Fxq 'package=one.ndash' "$descriptor" ||
+   ! grep -Fxq 'component=one.ndash/.NDashActivity' "$descriptor" ||
    ! grep -Fxq 'path=app/NDash.apk' "$descriptor"; then
     printf 'Invalid standalone NDash package descriptor.\n' >&2
     exit 1

@@ -10,6 +10,20 @@ import android.widget.ScrollView;
 /** Single-finger paging on the dashboard only. Vertical scrolling stays with ScrollView. */
 final class DashboardSwipe extends ScrollView {
     interface Step { void move(int direction); }
+    interface EditHold {
+        boolean allowed();
+        void open();
+    }
+    private static final long EDIT_HOLD_MS = 3000;
+    private EditHold edit;
+    private View progress;
+    private boolean holding;
+    private int finger;
+    private final Runnable finishHold = () -> {
+        if (!holding) return;
+        cancelHold();
+        if (isShown() && hasWindowFocus() && edit.allowed()) edit.open();
+    };
     private enum Axis { UNDECIDED, VERTICAL, HORIZONTAL, CANCELLED }
     private final int index, count, slop;
     private final float minDistance, flickDistance, slide;
@@ -29,8 +43,57 @@ final class DashboardSwipe extends ScrollView {
         slide = style.dp(32);
     }
 
+    // Opt in only on the live My Dash body, never on its header or in the editor.
+    void enableEditHold(View line, EditHold action) {
+        progress = line;
+        edit = action;
+        progress.setPivotX(0);
+        progress.setScaleX(0);
+    }
+
+    void cancelHold() {
+        if (!holding) return;
+        holding = false;
+        removeCallbacks(finishHold);
+        progress.animate().cancel();
+        progress.setScaleX(0);
+    }
+
+    private void watchHold(MotionEvent event, int action) {
+        if (action == MotionEvent.ACTION_DOWN) {
+            cancelHold();
+            if (event.getPointerCount() != 1 || !hasWindowFocus() || !edit.allowed()) return;
+            finger = event.getPointerId(0);
+            holding = true;
+            progress.animate().scaleX(1).setStartDelay(0).setDuration(EDIT_HOLD_MS)
+                    .setInterpolator(new android.view.animation.LinearInterpolator()).start();
+            postDelayed(finishHold, EDIT_HOLD_MS);
+        } else if (holding) {
+            if (action != MotionEvent.ACTION_MOVE || event.getPointerCount() != 1 || event.getPointerId(0) != finger) {
+                cancelHold();
+                return;
+            }
+            // A coalesced move that left the slop radius and came back still cancels.
+            for (int i = 0; i < event.getHistorySize(); i++) {
+                if (moved(event.getHistoricalX(i), event.getHistoricalY(i))) { cancelHold(); return; }
+            }
+            if (moved(event.getX(), event.getY())) cancelHold();
+        }
+    }
+
+    private boolean moved(float x, float y) {
+        float dx = x - startX, dy = y - startY;
+        return dx * dx + dy * dy > slop * slop;
+    }
+
+    @Override protected void onScrollChanged(int l, int t, int oldL, int oldT) {
+        if (l != oldL || t != oldT) cancelHold();
+        super.onScrollChanged(l, t, oldL, oldT);
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
+        if (edit != null) watchHold(event, action);
         if (action == MotionEvent.ACTION_DOWN) {
             settle(0);
             axis = Axis.UNDECIDED;
@@ -75,7 +138,8 @@ final class DashboardSwipe extends ScrollView {
             }
             return true;
         }
-        return super.dispatchTouchEvent(event);
+        // Keep the terminal UP/CANCEL even when the blank canvas has no touch target.
+        return super.dispatchTouchEvent(event) || edit != null;
     }
 
     void slideIn(int direction) {
@@ -92,6 +156,7 @@ final class DashboardSwipe extends ScrollView {
     }
 
     @Override protected void onDetachedFromWindow() {
+        cancelHold();
         settle(0);
         super.onDetachedFromWindow();
     }

@@ -4,8 +4,8 @@ package one.ndash;
 final class ConfirmedDctSelector {
     static final long DISPLAY_AGE_MS = 500;
     static final int M_MODE_CANDIDATE = 8;
-    static final String UNKNOWN_WATCHING = "Waiting for factory gear data · M1–M8 not verified on this firmware";
-    private static final String UNKNOWN_NO_FRESH = "No fresh factory gear data · M1–M8 not verified on this firmware";
+    static final String UNKNOWN_WATCHING = "Waiting for factory gear data · DCT detection automatic";
+    private static final String UNKNOWN_NO_FRESH = "No fresh factory gear data · DCT detection automatic";
 
     /** Presentation only. These labels are never encoded as selector samples or written to drive logs. */
     enum Readout {
@@ -78,10 +78,14 @@ final class ConfirmedDctSelector {
 
     static int primaryCode(byte[] packet) { return packet != null && packet.length == 41 ? packet[19] & 255 : -1; }
 
+    static boolean isDctPacket(byte[] packet) {
+        return packet != null && packet.length == 41 && packet[38] == 8 && packet[39] == 1;
+    }
+
     /** Only called after primaryCode has accepted the exact packet shape. */
     static int agreedTarget(byte[] packet) {
         // Only the observed type/confirmation pattern. Temperature word validity is independent.
-        if ((packet[38] & 255) != 8 || (packet[39] & 255) != 1) return 0;
+        if (!isDctPacket(packet)) return 0;
         int target = packet[14] & 255, alternate = packet[13] & 255;
         return target == alternate && target >= 1 && target <= TARGETS.length ? target : 0;
     }
@@ -96,7 +100,7 @@ final class ConfirmedDctSelector {
         if (shapeLength == 0 || now < observedAt || now - observedAt >= DISPLAY_AGE_MS) return UNKNOWN_NO_FRESH;
         if (captionLength != shapeLength) {
             captionLength = shapeLength;
-            shapeCaption = "Factory gear data received (" + shapeLength + " bytes) · M1–M8 not verified on this firmware";
+            shapeCaption = "Factory gear data received (" + shapeLength + " bytes) · DCT detection automatic";
         }
         return shapeCaption;
     }
@@ -114,16 +118,28 @@ final class ConfirmedDctSelector {
         }
     }
 
-    synchronized ProfileEvent acceptProfile(int valid, byte[] deviceOnStatus, long now) {
-        if (!matched || valid != 1 || deviceOnStatus == null || deviceOnStatus.length != 16
-                || now < 0 || (profile != null && now < profile.observedAt)) return null;
+    // A valid mode message alone never qualifies a transmission on an unfamiliar build.
+    static ProfileEvent modeOnly(int valid, byte[] deviceOnStatus, long now) {
+        int mask = profileMask(valid, deviceOnStatus);
+        return mask < 0 || now < 0 ? null : new ProfileEvent(now, mask, false);
+    }
+
+    private static int profileMask(int valid, byte[] deviceOnStatus) {
+        if (valid != 1 || deviceOnStatus == null || deviceOnStatus.length != 16) return -1;
         // Stock N Mode's TM-installed test uses these six availability bits (not gear numbers).
         int bits = 0;
         for (int i = 10; i <= 15; i++) {
             int bit = deviceOnStatus[i];
-            if (bit != 0 && bit != 1) return null;
+            if (bit != 0 && bit != 1) return -1;
             bits = (bits << 1) | bit;
         }
+        return bits;
+    }
+
+    synchronized ProfileEvent acceptProfile(int valid, byte[] deviceOnStatus, long now) {
+        if (!matched || now < 0 || (profile != null && now < profile.observedAt)) return null;
+        int bits = profileMask(valid, deviceOnStatus);
+        if (bits < 0) return null;
         // The per-mode availability mask isn't independent evidence of a different transmission.
         Detection next = bits == 15 ? Detection.FACTORY_PROFILE
                 : parkCorroborated ? Detection.CONFIRMED_PARK : Detection.OTHER_PROFILE;
@@ -153,6 +169,25 @@ final class ConfirmedDctSelector {
     private boolean qualified() { return detection == Detection.FACTORY_PROFILE || detection == Detection.CONFIRMED_PARK; }
 
     private boolean hasManualTarget(int code) { return code == M_MODE_CANDIDATE && manualTarget > 0; }
+
+    /** UI-owned scratch for one frame. A callback can change the selector as soon as sampling returns. */
+    static final class Receipt {
+        private String label;
+        private long at = -1;
+
+        void clear() { set(null, -1); }
+        void set(String label, long at) { this.label = label; this.at = at; }
+        long forLabel(String shown) { return label != null && label.equals(shown) ? at : -1; }
+    }
+
+    synchronized Readout dashboardReadout(long now, float legacy, boolean fresh, boolean parkConfirmed, Receipt receipt) {
+        Readout result = dashboardReadout(now, legacy, fresh, parkConfirmed);
+        // An unqualified legacy fallback or independent Park without a fresh zero isn't a DCT receipt.
+        if (qualified() && result != Readout.UNAVAILABLE && (result != Readout.PARK || primaryAt(now) == 0)) {
+            receipt.set(result.label, observedAt);
+        } else receipt.clear();
+        return result;
+    }
 
     synchronized Readout dashboardReadout(long now, float legacy, boolean fresh, boolean parkConfirmed) {
         // Legacy zero isn't a Park observation; use the independent Park gate instead.

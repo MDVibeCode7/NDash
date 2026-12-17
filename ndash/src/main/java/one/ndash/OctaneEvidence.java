@@ -21,7 +21,8 @@ final class OctaneEvidence {
             {"VehicleInfo", "com.hkmc.VehicleInfoManager"}
     };
     private static final Pattern RELEVANT = Pattern.compile("octane|knock|retard|ignition|spark|"
-            + "learn(?:ing|ed)?(?:status|state|progress|stage|step)|fuel(?:level|quality|grade)|refuel");
+            + "learn(?:ing|ed)?(?:status|state|progress|stage|step)|fuel(?:level|quality|grade)|refuel|"
+            + "facadknk|requestedboost|boostrequest|targetboost|boosttarget|boostsetpoint");
 
     enum Phase {
         UNMARKED("unmarked", "Not marked"),
@@ -62,6 +63,41 @@ final class OctaneEvidence {
     }
 
     static boolean isReport(String text) { return text != null && text.startsWith(HEADER); }
+
+    /** Two existing observations, each with its own receipt time and the recorder's freshness limit. */
+    static final class LiveSample {
+        private final long now, hscanAt, powerAt;
+        private final Frame hscan, power;
+
+        LiveSample(long now, Frame hscan, long hscanAt, Frame power, long powerAt) {
+            this.now = now;
+            this.hscan = hscan;
+            this.hscanAt = hscanAt;
+            this.power = power;
+            this.powerAt = powerAt;
+        }
+
+        float value(Metric metric) {
+            return recent(now, observedAt(metric)) ? observedValue(metric) : Float.NaN;
+        }
+
+        boolean expired(Metric metric) {
+            long at = observedAt(metric);
+            return at >= 0 && at <= now && now - at >= FRESH_MS && !Float.isNaN(observedValue(metric));
+        }
+
+        private long observedAt(Metric metric) {
+            return metric == Metric.SPEED || metric == Metric.PEDAL_INPUT ? hscanAt : powerAt;
+        }
+
+        private float observedValue(Metric metric) {
+            switch (metric) {
+                case SPEED: case PEDAL_INPUT: return hscan.get(metric);
+                case RPM: case BOOST: return power.get(metric);
+                default: return Float.NaN;
+            }
+        }
+    }
 
     static boolean freshPark(long now, Frame delivered, long deliveredAt, Frame polled, long pollAt, FactoryGetter.Sample park) {
         // The normal HSCAN publication supplies the same immutable frame to the Activity and details cache.
@@ -145,7 +181,7 @@ final class OctaneEvidence {
                 + "duration_ms=" + duration + "\nstop=" + end.id + "\nrows=" + rows
                 + "\napi_inventory=" + (inventory == null ? "not_completed\n" : "names_only\n" + inventory)
                 + "# Refuel context, drive mode and calibration are user-entered notes. Method names are leads, not verified readings.\n"
-                + "# No fuel-level, ignition, knock or learning-state getter was called. Empty fields are unavailable.\n"
+                + "# No fuel-level, ignition, knock, boost-target or learning-state getter was called. Empty fields are unavailable.\n"
                 + "# Ages are local receive times for the HSCAN round or N Mode callback, not sensor time.\n"
                 + "# Boost is the existing NDash estimate; pedal is raw, not percent.\n"
                 + POLL_COLUMNS + "\n"

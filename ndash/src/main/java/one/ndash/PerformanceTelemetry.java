@@ -9,6 +9,8 @@ final class PerformanceTelemetry {
     static final float BOOST_SCALE = 30;
     static final float RPM_SCALE = 8000;
     static final long ENGINE_SAMPLE_MAX_AGE_MS = 2500;
+    static final int COLD_OIL_LIMIT_C = 60;
+    private static final int MIN_OIL_C = -40;
     private static final float PARK_MAX_KMH = 0.5f;
     private static final float KPA_PER_PSI = 6.894757f;
     private static final double NM_PER_LB_FT = 1.3558179483;
@@ -103,7 +105,8 @@ final class PerformanceTelemetry {
             switch (this) {
                 case PEDAL: return raw >= 0 && raw <= 254 ? raw : Float.NaN;
                 case BRAKE: return raw >= 0 ? raw : Float.NaN;
-                case BATTERY: return raw >= 0 && raw <= 100 ? raw : Float.NaN;
+                // getBatSoc can return a default zero rather than a measured charge.
+                case BATTERY: return raw > 0 && raw <= 100 ? raw : Float.NaN;
                 case STEERING:
                     if (raw != (int) raw || raw < Short.MIN_VALUE || raw > 0xffff) return Float.NaN;
                     float degrees = (short) (int) raw / 10f;
@@ -131,6 +134,11 @@ final class PerformanceTelemetry {
 
         float get(Metric metric) {
             return values[metric.ordinal()];
+        }
+
+        boolean hasColdOil() {
+            float celsius = get(Metric.OIL_TEMP);
+            return celsius >= MIN_OIL_C && celsius < COLD_OIL_LIMIT_C;
         }
 
         boolean hasReadings() {
@@ -208,6 +216,9 @@ final class PerformanceTelemetry {
 
     // N Mode's observed eight-byte power/torque/boost packet on the Veloster N JSN.
     // The Elantra reader accepts this form as a candidate for comparison with factory N Mode.
+    // Caller has checked the eight-byte power callback layout.
+    static int pressureCode(byte[] packet) { return ((packet[5] & 255) << 4) | ((packet[6] & 255) >>> 4); }
+
     static Frame nModePower(byte[] packet) {
         if (packet == null || packet.length != 8) return vehicleUnavailable();
         float rpm = (((packet[1] & 255) << 8) | (packet[2] & 255)) * 0.25f;
@@ -215,7 +226,7 @@ final class PerformanceTelemetry {
 
         Frame frame = new Frame();
         frame.set(Metric.RPM, rpm);
-        int pressureCode = ((packet[5] & 255) << 4) | ((packet[6] & 255) >>> 4);
+        int pressureCode = pressureCode(packet);
         if (pressureCode != 0xfff) {
             int ambientCode = ((packet[4] & 255) >>> 2) & 31;
             double referencePressure = (458.98 + ambientCode * 10.731613) * 1.333;
@@ -232,7 +243,7 @@ final class PerformanceTelemetry {
         Frame frame = new Frame();
         int oil = packet[0] & 255;
         int coolant = packet[1] & 255;
-        if (oil != 255) frame.set(Metric.OIL_TEMP, oil * 0.75f - 40);
+        if (oil != 255) frame.set(Metric.OIL_TEMP, oil * 0.75f + MIN_OIL_C);
         if (coolant != 255) frame.set(Metric.COOLANT_TEMP, coolant * 0.75f - 48);
         return frame;
     }
@@ -246,6 +257,7 @@ final class PerformanceTelemetry {
         private int referenceTorqueNm;
         private long powerExpiresAt;
         private long frictionExpiresAt;
+        private long referenceReceivedNs = -1;
         private long referenceExpiresAt;
         private long outputExpiresAt;
         private Frame output = UNAVAILABLE_FRAME;
@@ -253,20 +265,33 @@ final class PerformanceTelemetry {
         private float peakTorque = Float.NaN;
 
         void acceptPower(byte[] packet, float engineSpeed, long now) {
-            if (Float.isNaN(engineSpeed)) {
-                powerExpiresAt = now;
-            } else {
-                rpm = engineSpeed;
-                correctedTorque = packet[0] & 255;
-                powerExpiresAt = now + ENGINE_SAMPLE_MAX_AGE_MS;
-                // Reference torque is carried only on this page of the power packet.
-                if ((packet[4] & 3) == 3) {
-                    int referenceCode = ((packet[6] & 15) << 2) | ((packet[7] & 255) >>> 6);
-                    referenceTorqueNm = referenceCode * 10;
-                    referenceExpiresAt = now + REFERENCE_MAX_AGE_MS;
+            acceptPower(packet, engineSpeed, true, now * 1_000_000L, now);
+        }
+
+        static boolean referencePage(byte[] packet) {
+            return packet != null && packet.length == 8 && (packet[4] & 3) == 3;
+        }
+
+        boolean acceptPower(byte[] packet, float engineSpeed, boolean newestPower, long receivedNs, long now) {
+            long receivedAt = receivedNs / 1_000_000L;
+            boolean valid = !Float.isNaN(engineSpeed);
+            if (newestPower) {
+                powerExpiresAt = valid ? receivedAt + ENGINE_SAMPLE_MAX_AGE_MS : receivedAt;
+                if (valid) {
+                    rpm = engineSpeed;
+                    correctedTorque = packet[0] & 255;
                 }
             }
-            calculate(now);
+            // Ordinary RPM pages do not renew or supersede the separately timestamped reference page.
+            boolean newestReference = valid && referencePage(packet) && receivedNs > referenceReceivedNs;
+            if (newestReference) {
+                int referenceCode = ((packet[6] & 15) << 2) | ((packet[7] & 255) >>> 6);
+                referenceTorqueNm = referenceCode * 10;
+                referenceReceivedNs = receivedNs;
+                referenceExpiresAt = receivedAt + REFERENCE_MAX_AGE_MS;
+            }
+            if (newestPower || newestReference) calculate(now);
+            return newestPower || newestReference;
         }
 
         void acceptFriction(byte[] packet, long now) {

@@ -26,7 +26,30 @@ final class TemperatureSamplesTest {
         require(resumed.oil.display(32000) == 83 && resumed.oil.state(32000) == State.LIVE
                 && Float.isNaN(resumed.coolant.display(32000)), "a resumed oil packet does not resurrect expired coolant");
         require(receive(resumed, 31999, 165, 185) == resumed, "older observations cannot replace the latest snapshot");
-        System.out.println("NDash independent temperature retention, logging gaps, expiry and recovery checks passed.");
+        testColdOil();
+        System.out.println("NDash temperature retention, logging gaps, expiry, recovery and cold oil checks passed.");
+    }
+
+    private static void testColdOil() {
+        TemperatureSamples cold = receive(TemperatureSamples.EMPTY, 1000, 133, 255);
+        require(cold.oil.display(1000) == 59.75f && cold.freshFrame(1000).hasColdOil(),
+                "Use unrounded oil Celsius even when coolant is unavailable");
+        require(!cold.freshFrame(999).hasColdOil() && cold.freshFrame(10999).hasColdOil()
+                && !cold.freshFrame(11000).hasColdOil() && !cold.freshFrame(31000).hasColdOil(),
+                "Only live oil qualifies, never a future, held or stale value");
+        TemperatureSamples missing = receive(cold, 1100, 255, 100);
+        require(missing.oil.state(1100) == State.HELD && !missing.freshFrame(1100).hasColdOil(),
+                "A held oil value and a fresh cold coolant reading cannot trigger the reminder");
+        require(!cold.accept(PerformanceTelemetry.nModeTemperatures(new byte[]{1}), 1100).freshFrame(1100).hasColdOil()
+                && !TemperatureSamples.EMPTY.freshFrame(1100).hasColdOil(), "Malformed and new sessions clear the reminder");
+        require(receive(missing, 1200, 40, 184).freshFrame(1200).hasColdOil(),
+                "Fresh subzero oil restores the reminder independently of hot coolant");
+        require(!receive(cold, 1200, 134, 100).freshFrame(1200).hasColdOil(), "Oil above the threshold clears the reminder");
+        for (float invalidOrWarm : new float[]{60, Float.NaN, Float.NEGATIVE_INFINITY, -41}) {
+            PerformanceTelemetry.Frame sample = PerformanceTelemetry.Frame.fromValues(
+                    new Metric[]{Metric.OIL_TEMP}, new float[]{invalidOrWarm});
+            require(!sample.hasColdOil(), "At 60 °C or with invalid oil, stay silent");
+        }
     }
 
     private static TemperatureSamples receive(TemperatureSamples prior, long at, int oil, int coolant) {

@@ -58,6 +58,10 @@ final class DashboardPalette {
         return ratio(0, y) >= ratio(1, y) ? BLACK : WHITE;
     }
 
+    static boolean hasSignalContrast(int color, int surface) {
+        return ratio(luminance(color), luminance(surface)) >= 3;
+    }
+
     private static int readable(int requested, int anchor, int surfaceA, int surfaceB) {
         double a = luminance(surfaceA), b = luminance(surfaceB);
         if (passes(requested, a, b)) return requested;

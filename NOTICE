@@ -1,7 +1,8 @@
 NDash
 Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.
 
-The NDash application and its corresponding source, including the original
+The NDash application, optional NDash Settings companion and corresponding
+source, including the contributed image and mask in drawable-nodpi, other
 resources, tests, and build and packaging scripts, are licensed under the
 GNU General Public License, version 3 only (GPL-3.0-only). See LICENSE for
 its complete terms.

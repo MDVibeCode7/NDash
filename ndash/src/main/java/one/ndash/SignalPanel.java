@@ -2,12 +2,16 @@ package one.ndash;
 
 import android.content.Context;
 import android.text.TextUtils;
+import android.view.Gravity;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
+import one.ndash.FeedHealth.Feed;
 import one.ndash.PerformanceTelemetry.Frame;
 import one.ndash.PerformanceTelemetry.Metric;
 import one.ndash.PerformanceTelemetry.Unit;
@@ -20,6 +24,7 @@ final class SignalPanel extends LinearLayout {
     private static final Metric[] ENGINE = {Metric.RPM, Metric.BOOST, Metric.OIL_TEMP, Metric.COOLANT_TEMP,
             Metric.G_LONGITUDINAL, Metric.G_LATERAL, Metric.POWER, Metric.TORQUE};
     private final List<Reading> readings = new ArrayList<>();
+    private final List<FeedRow> feedRows = new ArrayList<>();
     private final TextView feed;
     private long previousUpdate = Long.MIN_VALUE;
 
@@ -27,16 +32,23 @@ final class SignalPanel extends LinearLayout {
                 Runnable gearTools) {
         super(context);
         setOrientation(VERTICAL);
-        LinearLayout top = style.row();
         feed = style.label("Checking factory feeds…", 15, style.theme.dim);
-        style.share(top, feed, 1, 0, -2);
-        style.beside(top, style.button("Compare boost from a log  ›", v -> goToLogs.run()), 6);
-        style.below(this, top, 0, -2);
-        style.below(this, style.button("Gear & volunteer report  ›", v -> gearTools.run()), 4, -2);
-        style.below(this, style.label("Age is time since NDash last read a valid value. Live does not mean calibrated.", 15, style.theme.dim), 6, -2);
+        Button boost = style.button("Compare boost from a log  ›", v -> goToLogs.run());
+        Button gear = style.button("Gear & volunteer report  ›", v -> gearTools.run());
+        if (narrow) {
+            style.below(this, feed, 0, -2);
+            style.below(this, boost, 5, -2);
+            style.below(this, gear, 4, -2);
+        } else {
+            LinearLayout top = style.row();
+            style.share(top, feed, 1, 0, -2);
+            style.beside(top, boost, 6);
+            style.beside(top, gear, 6);
+            style.below(this, top, 0, -2);
+        }
+        style.below(this, feedHealth(style, narrow), 7, -2);
+        style.below(this, style.label("Oil and coolant age separately. Held = last valid value, not a live reading. Cold oil uses live readings only.", 15, style.theme.dim), 6, -2);
 
-        LinearLayout sources = style.row();
-        sources.setGravity(android.view.Gravity.TOP);
         LinearLayout poll = group(style, units, "FACTORY POLL", POLLED, false);
         LinearLayout callbacks = group(style, units, "N MODE CALLBACKS", ENGINE, true);
         LinearLayout unavailable = unavailable(style);
@@ -45,6 +57,8 @@ final class SignalPanel extends LinearLayout {
             style.below(this, callbacks, 7, -2);
             style.below(this, unavailable, 8, -2);
         } else {
+            LinearLayout sources = style.row();
+            sources.setGravity(Gravity.TOP);
             LinearLayout left = style.column();
             style.below(left, poll, 0, -2);
             style.below(left, unavailable, 7, -2);
@@ -54,15 +68,81 @@ final class SignalPanel extends LinearLayout {
         }
     }
 
+    private LinearLayout feedHealth(DashStyle style, boolean narrow) {
+        LinearLayout panel = style.panel(9);
+        panel.addView(style.title("SIGNAL HEALTH", 17));
+        LinearLayout table = style.column();
+        feedLine(style, table, "Feed", style.title("Avg Hz", 15), style.title("Age", 15), "Limit", style.title("Gaps", 15));
+        style.below(table, style.rule(style.theme.border), 4, 1);
+        feedRows.add(new FeedRow(style, table, Feed.HSCAN, "HSCAN"));
+        feedRows.add(new FeedRow(style, table, Feed.POWER, "Power"));
+        feedRows.add(new FeedRow(style, table, Feed.GEAR, "Gear"));
+        feedRows.add(new FeedRow(style, table, Feed.TEMPERATURE, "Temps"));
+        feedRows.add(new FeedRow(style, table, Feed.CHASSIS, "Chassis"));
+        feedRows.add(new FeedRow(style, table, Feed.MODE, "Mode"));
+        TextView guide = style.label("Avg Hz: valid polls or callbacks per second since each feed’s first update this session. "
+                + "Rates need two updates. Age: time since the latest.\nA pause counts as one gap when it reaches the limit. "
+                + "Mode is event-driven, so gaps don’t apply.", 15, style.theme.dim);
+        if (narrow) {
+            style.below(panel, table, 0, -2);
+            style.below(panel, guide, 7, -2);
+        } else {
+            LinearLayout body = style.row();
+            style.share(body, table, 3, 0, -2);
+            style.share(body, guide, 2, 24, -2);
+            style.below(panel, body, 0, -2);
+        }
+        return panel;
+    }
+
+    private static void feedLine(DashStyle style, LinearLayout table, String name, TextView rate, TextView age,
+                                 String limit, TextView gaps) {
+        LinearLayout row = style.row();
+        TextView threshold = style.label(limit, 15, style.theme.dim);
+        rate.setGravity(Gravity.END);
+        age.setGravity(Gravity.END);
+        threshold.setGravity(Gravity.END);
+        gaps.setGravity(Gravity.END);
+        style.share(row, style.title(name, 15), 5, 0, -2);
+        style.share(row, rate, 4, 4, -2);
+        style.share(row, age, 5, 4, -2);
+        style.share(row, threshold, 4, 4, -2);
+        style.share(row, gaps, 3, 4, -2);
+        style.below(table, row, 4, -2);
+    }
+
+    private static final class FeedRow {
+        final Feed source;
+        final TextView rate, age, gaps;
+
+        FeedRow(DashStyle style, LinearLayout table, Feed source, String name) {
+            this.source = source;
+            rate = new FittedDigits(table.getContext(), 15, style.theme.text);
+            age = new FittedDigits(table.getContext(), 15, style.theme.text);
+            gaps = new FittedDigits(table.getContext(), 15, style.theme.text);
+            feedLine(style, table, name, rate, age, source.gapMs == 0 ? "n/a" : duration(source.gapMs), gaps);
+        }
+
+        void render(FeedHealth.Snapshot s) {
+            text(rate, Double.isNaN(s.hz) ? "—" : s.hz < 0.01 ? "<0.01"
+                    : String.format(Locale.CANADA, s.hz < 1 ? "%.2f" : "%.1f", s.hz));
+            text(age, s.count == 0 ? "—" : duration(s.ageMs));
+            text(gaps, s.gaps < 0 ? "n/a" : s.count == 0 ? "—" : Long.toString(s.gaps));
+        }
+
+        private static String duration(long ms) {
+            if (ms < 1000) return ms + " ms";
+            if (ms < 60_000) return DashTime.seconds(ms - ms % 100); // Don't round up to the gap limit.
+            if (ms < 3_600_000) return ms / 60_000 + "m " + ms / 1000 % 60 + "s";
+            return ms / 3_600_000 + "h " + ms / 60_000 % 60 + "m";
+        }
+    }
+
     private LinearLayout unavailable(DashStyle style) {
         LinearLayout unavailable = style.panel(9);
         unavailable.addView(style.title("NO VERIFIED SOURCE ON THIS FIRMWARE", 16));
-        LinearLayout pair = null;
-        String[] labels = {"Actual engaged gear", "Drive mode / N Custom", "DCT fluid temperature", "Individual tire pressures"};
-        for (int i = 0; i < labels.length; i++) {
-            if (i % 2 == 0) { pair = style.row(); style.below(unavailable, pair, 4, -2); }
-            style.share(pair, style.label(labels[i], 15, style.theme.dim), 1, i % 2 == 0 ? 0 : 5, -2);
-        }
+        style.below(unavailable, style.label("Actual engaged gear · DCT fluid temperature · Individual tire pressures",
+                15, style.theme.dim), 4, -2);
         return unavailable;
     }
 
@@ -74,23 +154,26 @@ final class SignalPanel extends LinearLayout {
             LinearLayout row = style.row();
             String name = metric.label + (metric == Metric.BOOST ? " *" : "");
             style.share(row, style.label(name, 16, style.theme.text), 4, 0, -2);
-            TextView value = style.number("—", 17, style.theme.text);
+            TextView value = new FittedDigits(getContext(), 17, style.theme.text);
             style.share(row, value, 3, 6, -2);
             TextView health = style.label("Not seen", 15, style.theme.dim);
             style.share(row, health, 4, 6, -2);
-            style.below(group, row, 3, 27);
+            row.setMinimumHeight(style.dp(27));
+            style.below(group, row, 3, -2);
             readings.add(new Reading(row, value, health, units.get(metric), metric, fromEngine));
         }
         if (fromEngine) style.below(group, style.label("* Boost scale unverified", 14, style.theme.dim), 3, -2);
         return group;
     }
 
-    void show(long now, Frame hscan, SignalHealth polled, FactoryTelemetryFeed.Status carStatus, FactoryNModeFeed engine) {
+    void show(long now, Frame hscan, SignalHealth polled, FactoryTelemetryFeed.Status carStatus,
+              FactoryNModeFeed engine, FeedHealth feeds) {
         if (previousUpdate != Long.MIN_VALUE && now - previousUpdate < 200) return;
         previousUpdate = now;
         Frame motor = engine.readings(now);
         TemperatureSamples temperatures = engine.temperatureSamples();
         text(feed, carStatus.label + "  /  " + engine.status(motor, now));
+        for (FeedRow row : feedRows) row.render(feeds.snapshot(row.source, now));
         for (Reading row : readings) {
             Metric metric = row.metric;
             TemperatureSamples.Reading temp = temperatures.forMetric(metric);

@@ -22,7 +22,7 @@ final class ManualGearCaptureTest {
     private static final String MAY = "eng.vmadmin.20260507.105519";
     private static final String SEPTEMBER = "eng.vmadmin.20260903.174430";
     private static final long START = 20_000;
-    private static final int APP_BUILD = 33;
+    private static final int APP_BUILD = 34;
 
     public static void main(String[] args) throws IOException {
         identifiesAnEmptyAdvancedCapture();
@@ -43,7 +43,7 @@ final class ManualGearCaptureTest {
         ManualGearCapture log = new ManualGearCapture(START, PRODUCT, MAY, APP_BUILD);
         log.finish(End.USER, START + 40);
         String report = log.report();
-        require(report.startsWith("NDash 6MT test v2\napp_version=0.4.0\napp_build=33\n")
+        require(report.startsWith("NDash 6MT test v2\napp_version=0.4.1\napp_build=34\n")
                         && report.contains("\ncallbacks=0\n") && report.contains("\nb4_samples=0\n")
                         && report.contains("\nspeed_samples=0\n") && report.contains("\nrpm_samples=0\n")
                         && ManualGearCapture.summary(report).startsWith("No gear callbacks received."),

@@ -9,7 +9,7 @@ import one.ndash.PerformanceTelemetry.Metric;
 /** A bounded, local, opt-in drive report. No I/O, wall clock, or raw frame storage. */
 final class GearFeedback {
     static final String HEADER = "NDash gear feedback v1\n";
-    static final String APP_VERSION = "0.4.0";
+    static final String APP_VERSION = "0.4.1";
     static final int DURATION_MINUTES = 20;
     static final long DURATION_MS = 60_000L * DURATION_MINUTES;
     private static final float TEST_STOPPED_KMH = 0.5f;
@@ -51,9 +51,38 @@ final class GearFeedback {
     private StringBuilder body;
     private volatile ManualGearCapture manualTest;
     private OctaneEvidence octane;
+    private volatile AdvancedLog advanced;
+
+    AdvancedLog advancedScope() { return advanced; }
+
+    synchronized AdvancedLog startAdvanced(OctaneEvidence.Phase phase, OctaneEvidence.CalibrationNote calibration,
+                                           String product, String build, long now) {
+        if (phase == null || calibration == null || !start(Transmission.UNSPECIFIED, product, build, now)) return null;
+        modeScope = new ModeScope(); // Named factory mode field is independent of raw gearbox layout.
+        return advanced = new AdvancedLog(now, decodeGear, phase, calibration);
+    }
+
+    synchronized void pollAdvanced(long now, Frame frame, long at, float rawSelector, float park) {
+        if (advanced != null && advanced.full()) stop(now, End.ROW_LIMIT);
+        else if (advanced != null && inside(now)) advanced.poll(now, frame, at, rawSelector, park);
+    }
 
     boolean active() { return capturing; }
-    synchronized boolean legacyActive() { return capturing && manualTest == null && octane == null; }
+    String passengerStatus(long now) {
+        AdvancedLog current;
+        String name;
+        long elapsed;
+        synchronized (this) {
+            if (!capturing) return finished == null ? "No private capture running" : "Private report ready  ·  Review when parked";
+            current = advanced;
+            name = manualTest != null ? "6MT" : octane != null ? "Octane test" : "Gear";
+            elapsed = manualTest != null ? manualTest.elapsedSeconds(now) * 1000L
+                    : Math.max(0, Math.min(now - started, DURATION_MS));
+        }
+        return current == null ? name + "  ·  " + DashTime.elapsed(elapsed) : current.passengerStatus(now);
+    }
+
+    synchronized boolean legacyActive() { return capturing && manualTest == null && octane == null && advanced == null; }
     synchronized boolean manualTestActive() { return manualTest != null; }
     synchronized boolean octaneActive() { return octane != null; }
     synchronized boolean expanded() { return legacyActive() && expanded; }
@@ -69,8 +98,26 @@ final class GearFeedback {
         return modeScope != null && inside(now) ? modeScope : null;
     }
 
-    synchronized void recordMode(ModeScope scope, ConfirmedDctSelector.ProfileEvent profile, int raw) {
+    void recordMode(ModeScope scope, ConfirmedDctSelector.ProfileEvent profile, int raw) {
+        if (profile != null) recordMode(scope, profile, raw, profile.observedAt);
+    }
+
+    void recordMode(ModeScope scope, ConfirmedDctSelector.ProfileEvent profile, int raw, long receivedAt) {
+        recordMode(scope, profile, raw, receivedAt, false);
+    }
+
+    void recordModeNs(ModeScope scope, ConfirmedDctSelector.ProfileEvent profile, int raw, long receivedNs) {
+        recordMode(scope, profile, raw, receivedNs, true);
+    }
+
+    private synchronized void recordMode(ModeScope scope, ConfirmedDctSelector.ProfileEvent profile, int raw,
+                                         long receivedAt, boolean nanos) {
         if (scope == null || scope != modeScope || profile == null || !inside(profile.observedAt)) return;
+        if (advanced != null) {
+            if (nanos) advanced.modeNs(receivedAt, raw);
+            else advanced.mode(receivedAt, raw);
+            return;
+        }
         modeRaw = raw >= 0 && raw <= 255 ? raw : -1;
         modeProfile = modeRaw >= 0 ? profile : null;
     }
@@ -161,7 +208,7 @@ final class GearFeedback {
     void packet(long now, long receivedAt, byte[] packet) { packet(now, receivedAt, packet, manualTestScope()); }
 
     synchronized void packet(long now, long receivedAt, byte[] packet, ManualGearCapture scope) {
-        if (octane != null) return;
+        if (octane != null || advanced != null) return;
         if (scope != null || manualTest != null) {
             if (scope != null && scope == manualTest && receivedAt <= now) scope.accept(packet, receivedAt);
             return;
@@ -199,7 +246,7 @@ final class GearFeedback {
 
     synchronized void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge, Frame extra,
                            ConfirmedDctSelector.Diagnostic diagnostic) {
-        if (octane != null || !inside(now) || (lastPoll >= 0 && now - lastPoll < POLL_STEP_MS)) return;
+        if (octane != null || advanced != null || !inside(now) || (lastPoll >= 0 && now - lastPoll < POLL_STEP_MS)) return;
         lastPoll = now;
         if (!reserve(now)) return;
         body.append("poll,").append(now - started).append(',');
@@ -250,7 +297,8 @@ final class GearFeedback {
     }
 
     synchronized void tick(long now) {
-        if (manualTest == null) inside(now);
+        if (advanced != null && advanced.full()) stop(now, End.ROW_LIMIT);
+        else if (manualTest == null) inside(now);
         else {
             manualTest.tick(now);
             finishClosedManualTest();
@@ -265,7 +313,10 @@ final class GearFeedback {
             return;
         }
         long elapsed = Math.max(0, Math.min(DURATION_MS, now - started));
-        if (octane != null) finished = octane.report(product, build, elapsed, reason, rows, body);
+        if (advanced != null) {
+            finished = advanced.report(product, build, now, advanced.full() ? End.ROW_LIMIT : advanced.expired(now) ? End.TIME_LIMIT : reason);
+            advanced = null;
+        } else if (octane != null) finished = octane.report(product, build, elapsed, reason, rows, body);
         else finished = HEADER + "app_version=" + APP_VERSION + "\nproduct=" + product + "\nfirmware=" + build
                 + "\ntransmission=" + transmission.id + "\nscope=" + (expanded ? "expanded" : "gear")
                 + "\noem_gear_decode=" + (decodeGear ? "matched" : "length_only")
@@ -297,6 +348,8 @@ final class GearFeedback {
     }
 
     synchronized void discard() {
+        if (advanced != null) advanced.seal();
+        advanced = null;
         capturing = false;
         manualTest = null;
         octane = null;
@@ -308,7 +361,7 @@ final class GearFeedback {
 
     private boolean inside(long now) {
         if (!capturing || manualTest != null || now < started) return false;
-        if (now - started < DURATION_MS) return true;
+        if (advanced != null ? !advanced.expired(now) : now - started < DURATION_MS) return true;
         stop(now, End.TIME_LIMIT);
         return false;
     }

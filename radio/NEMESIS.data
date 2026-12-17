@@ -1,0 +1,18 @@
+[nemesis]
+version=1.2
+id=one.ndash.settings
+favicon=icon.png
+name=NDash Settings
+type=application
+package-version=1.0.0
+short-desc=Optional local settings backup for NDash
+detailed-desc=Install once and keep installed during NDash updates. Stores NDash dashboard settings on the radio. No logs or reports. Uninstalling this helper erases the backup.
+changelog=Keep NDash preferences across a clean NDash reinstall
+os=any
+models=any
+
+[app.0]
+kind=apk
+path=app/Settings.apk
+package=one.ndash.settings
+component=one.ndash.settings/.SettingsActivity

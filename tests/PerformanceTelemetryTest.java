@@ -57,7 +57,7 @@ final class PerformanceTelemetryTest {
         check(factory.get(Metric.STEERING_ANGLE) == -2.5f, "Unsigned steering wraps to its signed angle");
         check(factory.get(Metric.BATTERY_CHARGE) == 78, "Battery charge in percent");
         check(Unit.SELECTOR.display(factory.get(Metric.GEAR_SELECTOR)).equals("R"), "Legacy reverse selector");
-        check(Float.isNaN(FactoryChannel.BATTERY.displayValue(255)), "Invalid battery reading stays blank");
+        testFactoryCharge();
         check(Float.isNaN(FactoryChannel.SELECTOR.displayValue(4)), "Unknown selector stays blank");
         raw.put(FactoryChannel.SELECTOR, 0f);
         check(Float.isNaN(PerformanceTelemetry.factoryReadings(24, raw).get(Metric.GEAR_SELECTOR)),
@@ -103,6 +103,34 @@ final class PerformanceTelemetryTest {
         testEngineOutput();
         testHistory();
         System.out.println("Performance telemetry checks passed.");
+    }
+
+    private static void testFactoryCharge() {
+        EnumMap<FactoryChannel, Float> raw = new EnumMap<>(FactoryChannel.class);
+        raw.put(FactoryChannel.BATTERY, 0f);
+        Frame unsupported = PerformanceTelemetry.factoryReadings(Float.NaN, raw);
+        check(!unsupported.hasReadings() && Float.isNaN(unsupported.get(Metric.BATTERY_CHARGE)),
+                "A factory charge of zero is unavailable, not evidence of a live 12V reading");
+        for (Unit unit : Metric.BATTERY_CHARGE.units()) {
+            check(unit.displayWithUnit(unsupported.get(Metric.BATTERY_CHARGE)).equals("—"),
+                    "Unavailable charge shows no value or units");
+        }
+        for (float invalid : new float[]{-0f, -1, 100.1f, 255, Float.NaN, Float.POSITIVE_INFINITY}) {
+            check(Float.isNaN(FactoryChannel.BATTERY.displayValue(invalid)), "Invalid battery reading stays blank");
+        }
+        for (float percent : new float[]{0.25f, 1, 78.5f, 100}) {
+            check(FactoryChannel.BATTERY.displayValue(percent) == percent, "Keep positive battery percentages unscaled");
+        }
+        check(Unit.FRACTION.display(FactoryChannel.BATTERY.displayValue(78)).equals("0.78"),
+                "Charge converts to a fraction only for display");
+        raw.put(FactoryChannel.PEDAL, 0f);
+        raw.put(FactoryChannel.BRAKE, 0f);
+        raw.put(FactoryChannel.STEERING, 0f);
+        Frame stopped = PerformanceTelemetry.factoryReadings(0, raw, 1);
+        check(stopped.get(Metric.SPEED) == 0 && stopped.get(Metric.PEDAL_INPUT) == 0
+                && stopped.get(Metric.BRAKE_INPUT) == 0 && stopped.get(Metric.STEERING_ANGLE) == 0
+                && stopped.get(Metric.GEAR_SELECTOR) == 0 && Float.isNaN(stopped.get(Metric.BATTERY_CHARGE)),
+                "Rejecting factory charge zero must not suppress real zeros in the same poll");
     }
 
     private static void testEngineOutput() {

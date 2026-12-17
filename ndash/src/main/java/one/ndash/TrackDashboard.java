@@ -23,6 +23,7 @@ final class TrackDashboard extends LinearLayout {
     private final SelectorReadout selector;
     private final GForceCard force;
     private final Tachometer tach;
+    private final ShiftAccent shiftAccent;
 
     TrackDashboard(Context context, DashStyle style, DashboardUnits units, LiveDashboard.Actions actions) {
         super(context);
@@ -37,7 +38,9 @@ final class TrackDashboard extends LinearLayout {
 
         LinearLayout cluster = style.column();
         tach = new Tachometer(context, style, units.get(Metric.RPM), () -> actions.metric(Metric.RPM));
-        style.below(cluster, tach, 0, -2);
+        shiftAccent = new ShiftAccent(context, style);
+        style.below(cluster, style.shiftLab != null && style.shiftLab.placement != ShiftLab.Placement.BADGE
+                ? shiftAccent.layer(tach, -2) : tach, 0, -2);
         LinearLayout primary = style.row();
         speed = new DashboardReadout(context, style, Metric.SPEED, units.get(Metric.SPEED), "SPEED", null, null,
                 wide ? 93 : sideBySide ? 64 : 54, () -> actions.metric(Metric.SPEED));
@@ -98,6 +101,7 @@ final class TrackDashboard extends LinearLayout {
     void show(Frame frame, float peakSpeed, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
               ConfirmedDctSelector.Readout gear) {
         tach.shiftLamp.show(shift);
+        shiftAccent.show(shift);
         tach.show(frame.get(Metric.RPM));
         speed.show(frame.get(Metric.SPEED), false);
         selector.show(gear);
@@ -124,7 +128,7 @@ final class TrackDashboard extends LinearLayout {
             style.action(this, v -> graph.run());
             LinearLayout top = style.row();
             style.share(top, style.label("ENGINE SPEED", 15, style.theme.dim), 1, 0, -2);
-            shiftLamp = new ShiftLamp(context, style);
+            shiftLamp = new ShiftLamp(context, style, false);
             style.beside(top, shiftLamp, 6);
             number = style.number("—", 24, style.theme.text);
             style.beside(top, number, 6);

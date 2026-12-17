@@ -5,33 +5,131 @@ import one.ndash.DctSelectorPreview.Sample;
 
 public final class DctSelectorPreviewTest {
     public static void main(String[] args) {
+        matchingPollSupersedesQueuedConflict();
+        conflictingRangeMustNotResurface();
+        conflictBetweenDrawsRetiresQueuedRange();
+        automaticOnEveryFreshSession();
         automaticEvidenceAndExpiry();
         laterParkDoesNotQualifyPreviousZero();
         independentParkMustBeCurrent();
         newerParkRetiresConflictingCallback();
         parkPublicationSupersedesQueuedDrive();
         delayedParkPublicationRetiresCachedDrive();
-        System.out.println("PASS: automatic DCT without user actions; current matching Park and a valid M signature, P/R/N/D and M1–M8, malformed/conflict/expiry guards and reset.");
+        System.out.println("PASS: automatic DCT without user actions; automatic on first compatible range after reconnect, P/R/N/D and M1–M8, malformed/conflict/expiry guards and reset.");
+    }
+
+    private static void matchingPollSupersedesQueuedConflict() {
+        for (int code : new int[]{5, 6, 7, 8}) {
+            DctSelectorPreview preview = new DctSelectorPreview();
+            receive(preview, packet(code, 2, 2), 90);
+            Sample earlier = preview.sample(91, Float.NaN);
+            ParkSnapshot pending = preview.parkSnapshot();
+            int other = code == 7 ? 5 : 7;
+            preview.retireConflict(code == 7 ? 1 : code == 6 ? 2 : 3);
+            preview.accept(packet(other, 2, 2), 100, pending, 110);
+            preview.retireConflict(Float.NaN);
+            expect(earlier, preview, 250, Float.NaN);
+            receive(preview, packet(other, 2, 2), 255);
+            expect(other == 5 ? Sample.DRIVE : Sample.REVERSE, preview, 256, Float.NaN);
+        }
+        DctSelectorPreview blank = new DctSelectorPreview();
+        ParkSnapshot queued = blank.parkSnapshot();
+        blank.retireConflict(3);
+        blank.accept(packet(7, 1, 1), 100, queued, 110);
+        expect(Sample.OFF, blank, 111, Float.NaN);
+    }
+
+    private static void conflictingRangeMustNotResurface() {
+        for (int code : new int[]{5, 6, 7, 8}) {
+            DctSelectorPreview preview = new DctSelectorPreview();
+            receive(preview, packet(code, 2, 2), 100);
+            Sample expected = code == 5 ? Sample.DRIVE : code == 6 ? Sample.NEUTRAL : code == 7 ? Sample.REVERSE : Sample.M2;
+            expect(expected, preview, 110, Float.NaN);
+            expect(Sample.UNAVAILABLE, preview, 150, code == 7 ? 3 : 1);
+            expect(Sample.UNAVAILABLE, preview, 290, Float.NaN);
+            receive(preview, packet(code, 2, 2), 300);
+            expect(expected, preview, 320, Float.NaN);
+        }
+    }
+
+    private static void conflictBetweenDrawsRetiresQueuedRange() {
+        for (int code : new int[]{5, 6, 7, 8}) {
+            DctSelectorPreview preview = new DctSelectorPreview();
+            byte[] range = packet(code, 2, 2);
+            receive(preview, range, 100);
+            Sample first = preview.sample(101, Float.NaN);
+            float matching = code == 7 ? 1 : code == 6 ? 2 : 3;
+            preview.retireConflict(matching);
+            preview.retireConflict(0);
+            expect(first, preview, 105, Float.NaN);
+
+            ParkSnapshot queued = preview.parkSnapshot();
+            preview.retireConflict(code == 6 ? 3 : 2);
+            preview.retireConflict(Float.NaN); // Missing next poll before a frame could show the conflict.
+            preview.accept(range, 110, queued, 111);
+            expect(Sample.UNAVAILABLE, preview, 112, Float.NaN);
+            receive(preview, range, 113);
+            expect(first, preview, 114, matching);
+        }
+    }
+
+    private static void automaticOnEveryFreshSession() {
+        DctSelectorPreview preview = new DctSelectorPreview();
+        for (int code : new int[]{5, 6, 7, 8}) {
+            preview.stop();
+            expect(Sample.OFF, preview, 9, 3);
+            receive(preview, packet(code, 1, 1), 10);
+            Sample expected = code == 5 ? Sample.DRIVE : code == 6 ? Sample.NEUTRAL : code == 7 ? Sample.REVERSE : Sample.M1;
+            expect(expected, preview, 10, Float.NaN);
+            expect(Sample.UNAVAILABLE, preview, 510, Float.NaN);
+            receive(preview, new byte[41], 511);
+            expect(Sample.UNAVAILABLE, preview, 512, Float.NaN);
+            receive(preview, packet(code, 1, 1), 513);
+            expect(expected, preview, 514, Float.NaN);
+        }
+        preview.stop();
+        for (int i : new int[]{38, 39}) {
+            byte[] bad = packet(5, 1, 1);
+            bad[i] = 0;
+            receive(preview, bad, 600 + i);
+            expect(Sample.OFF, preview, 600 + i, 3);
+        }
+        receive(preview, packet(255, 1, 1), 644);
+        expect(Sample.OFF, preview, 644, 3);
+        receive(preview, packet(8, 1, 2), 645);
+        expect(Sample.OFF, preview, 645, 3);
+        preview.updatePark(655);
+        receive(preview, new byte[41], 656);
+        expect(Sample.OFF, preview, 657, 0);
+        receive(preview, packet(0, 0, 0), 658);
+        expect(Sample.PARK, preview, 659, 0);
+        preview.updatePark(-1);
+        receive(preview, packet(5, 1, 1), 661);
+        expect(Sample.DRIVE, preview, 662, 3);
+        byte[] lost = packet(5, 1, 1);
+        lost[39] = 0;
+        receive(preview, lost, 663);
+        expect(Sample.UNAVAILABLE, preview, 664, 3);
     }
 
     private static void automaticEvidenceAndExpiry() {
         DctSelectorPreview preview = new DctSelectorPreview();
         receive(preview, packet(8, 3, 3), 95);
-        expect(Sample.OFF, preview, 96, 3);
+        expect(Sample.M3, preview, 96, 3);
         preview.updatePark(100);
         receive(preview, packet(0, 0, 0), 101);
-        expect(Sample.OFF, preview, 102, 0); // Ordinary Park does not itself demonstrate DCT.
+        expect(Sample.PARK, preview, 102, 0);
         receive(preview, packet(8, 3, 3), 103);
         preview.updatePark(-1);
-        expect(Sample.OFF, preview, 104, 3); // A candidate captured against Park is invalid even later.
+        expect(Sample.UNAVAILABLE, preview, 104, 3);
         receive(preview, packet(5, 3, 3), 105);
-        expect(Sample.OFF, preview, 106, 3); // Do not derive a DCT identity from a normal range.
+        expect(Sample.DRIVE, preview, 106, 3);
         receive(preview, packet(8, 3, 3), 107);
-        expect(Sample.OFF, preview, 108, 2); // A conflicting legacy position cannot establish DCT.
+        expect(Sample.UNAVAILABLE, preview, 108, 2);
         receive(preview, packet(5, 3, 3), 109);
-        expect(Sample.OFF, preview, 110, 3);
+        expect(Sample.DRIVE, preview, 110, 3);
         receive(preview, packet(8, 3, 3), 111);
-        expect(Sample.M3, preview, 112, 3); // No opt-in, only independently corroborated evidence.
+        expect(Sample.M3, preview, 112, 3); // No opt-in or shift routine.
         for (int i = 1; i <= 8; i++) {
             preview.updatePark(-1);
             receive(preview, packet(8, i, i), 129 + i);
@@ -79,7 +177,7 @@ public final class DctSelectorPreviewTest {
         require(preview.parkSnapshot().observedAt == -1, "clears independent Park when the session is reset");
         require(!preview.accept(packet(8, 1, 1), 700, beforeReset, 701), "a callback queued across reset must be ignored");
         receive(preview, packet(8, 1, 1), 701);
-        expect(Sample.OFF, preview, 702, 3);
+        expect(Sample.M1, preview, 702, 3);
         expect(Sample.OFF, new DctSelectorPreview(), 702, 3);
     }
 
@@ -90,13 +188,10 @@ public final class DctSelectorPreviewTest {
         preview.updatePark(121);
         preview.accept(packet(0, 0, 0), 121, beforePark, 121); // Delivery raced the new independent Park poll.
         preview.updatePark(-1);
-        receive(preview, packet(8, 2, 2), 122);
-        expect(Sample.OFF, preview, 123, 3);
+        expect(Sample.OFF, preview, 121, 0);
         preview.updatePark(124);
         receive(preview, packet(0, 0, 0), 125);
-        preview.updatePark(-1);
-        receive(preview, packet(8, 2, 2), 126);
-        expect(Sample.M2, preview, 127, 3);
+        expect(Sample.PARK, preview, 125, 0);
     }
 
     private static void independentParkMustBeCurrent() {
@@ -105,28 +200,23 @@ public final class DctSelectorPreviewTest {
         preview.accept(packet(0, 0, 0), 599, preview.parkSnapshot(), 600); // Park expired while processing.
         receive(preview, packet(0, 0, 0), 600); // 500 ms old.
         preview.updatePark(-1);
-        receive(preview, packet(8, 7, 7), 601);
-        expect(Sample.OFF, preview, 602, 3);
+        expect(Sample.OFF, preview, 600, 0);
         preview.updatePark(610);
         receive(preview, packet(0, 0, 0), 609); // Future Park.
         receive(preview, new byte[42], 610);
         ParkSnapshot parkedAtReceive = preview.parkSnapshot();
         preview.updatePark(-1);
         preview.accept(packet(0, 0, 0), 611, parkedAtReceive, 611); // Park lost while waiting to process.
-        receive(preview, packet(8, 7, 7), 612);
-        expect(Sample.OFF, preview, 613, 3);
+        expect(Sample.OFF, preview, 611, 0);
         preview.updatePark(614);
         ParkSnapshot sameTickPark = preview.parkSnapshot();
         preview.updatePark(614);
         preview.accept(packet(0, 0, 0), 614, sameTickPark, 614); // Replaced by a same-tick Park publication.
         preview.updatePark(-1);
-        receive(preview, packet(8, 7, 7), 615);
-        expect(Sample.OFF, preview, 616, 3);
+        expect(Sample.OFF, preview, 614, 0);
         preview.updatePark(620);
         receive(preview, packet(0, 0, 0), 1119); // 499 ms old is still fresh.
-        preview.updatePark(-1);
-        receive(preview, packet(8, 7, 7), 1120);
-        expect(Sample.M7, preview, 1121, 3);
+        expect(Sample.PARK, preview, 1119, 0);
     }
 
     private static void newerParkRetiresConflictingCallback() {
