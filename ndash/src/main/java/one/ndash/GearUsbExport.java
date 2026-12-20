@@ -83,19 +83,33 @@ final class GearUsbExport {
         appUsbFolder = "Android/data/" + packageName + "/files";
     }
 
-    String save(String report) throws IOException { return save(report, () -> null); }
-
-    String save(String report, AppDirectories appDirectories) throws IOException {
-        if (AdvancedLog.isReport(report)) throw new Unavailable("Use parked advanced export.");
-        byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
-        String prefix = OctaneEvidence.isReport(report) ? "NDash-octane-test-"
-                : ManualGearCapture.isReport(report) ? "NDash-6MT-test-" : "NDash-gear-feedback-";
-        return export(prefix, ".txt", out -> out.write(bytes), appDirectories);
+    String saveAdvanced(String report, AppDirectories directories, SaveGuard guard) throws IOException {
+        return saveAdvanced(report, directories, guard, SupportAttachments.NONE);
     }
 
-    String saveAdvanced(String report, AppDirectories directories, SaveGuard guard) throws IOException {
-        if (!AdvancedLog.complete(report) || guard == null) throw new Unavailable("Review a completed log in Park.");
-        return export("NDash-advanced-", ".txt", out -> out.write(report.getBytes(StandardCharsets.UTF_8)), directories, guard);
+    String saveAdvanced(String report, AppDirectories directories, SaveGuard guard, SupportAttachments attachments) throws IOException {
+        if (!AdvancedLog.isReport(report)) throw new Unavailable("Review a completed advanced report while safely parked.");
+        return saveReport(report, directories, guard, attachments);
+    }
+
+    String saveReport(String report, AppDirectories directories, SaveGuard guard) throws IOException {
+        return saveReport(report, directories, guard, SupportAttachments.NONE);
+    }
+
+    String saveReport(String report, AppDirectories directories, SaveGuard guard, SupportAttachments attachments) throws IOException {
+        if (guard == null || (!attachments.empty() && !AdvancedLog.isUnified(report))) {
+            throw new Unavailable("Review a completed report while safely parked.");
+        }
+        guard.check();
+        if (!GearReportStore.complete(report)) throw new Unavailable("The report is incomplete and was not exported.");
+        byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
+        String prefix = AdvancedLog.isV7(report) ? "NDash-advanced-v7-" : AdvancedLog.isUnified(report) ? "NDash-advanced-v6-" : AdvancedLog.isReport(report) ? "NDash-advanced-"
+                : OctaneEvidence.isReport(report) ? "NDash-octane-test-" : ManualGearCapture.isReport(report) ? "NDash-6MT-test-" : "NDash-gear-feedback-";
+        return export(prefix, ".txt", out -> {
+            guard.check();
+            out.write(bytes);
+            attachments.append(out, guard);
+        }, directories, guard);
     }
 
     String saveCsv(String filename, Timeline trace, AppDirectories appDirectories) throws IOException {

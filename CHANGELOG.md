@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.4.6 · Android build 40
+
+Includes the 0.4.2–0.4.5 work below for users coming from 0.4.1.
+
+- Speed, steering, pedal and brake inputs can refresh sooner on the active dashboard. After four responsive rounds with valid speed, NDash waits 64 ms instead of 125 ms before asking for the next round. It backs off when the radio is busy, speed is unavailable or the dashboard loses focus. One read at a time, no catch-up bursts.
+- RPM, boost, gear, chassis and temperatures still depend on factory callbacks. No invented intermediate readings, extra temperature retries or change to recording intervals, Park checks or freshness limits.
+- Advanced Logs V7 review shows the mean gap between accepted HSCAN rounds and their mean local delivery age when available. Exports also separate zero from out-of-range charge results and distinguish listener retries already used at the session snapshot from retries during recording. Earlier V7 reports remain readable.
+
+## 0.4.5 · Android build 39
+
+- My Dash adds 12 gauge styles and a scrolling visual picker. Compact tiles get LED digits, Rally chevrons, HUD ruler, Dot matrix, Rising wedge and Twin stacks. Larger tiles get Halo ring, Club needle, Turbine dial, Vertical column, Hex frame and Side pod.
+- Existing layouts keep their styles. Unavailable sizes show what they need, without resizing or moving other gauges. Styles saved in a new preset require a version that supports them.
+- Advanced Logs V7 expands the single opt-in capture. It checks public signal names on eight known factory interfaces without calling the discovered methods or assuming Elantra N, N Mode or DCT.
+- Separated possible fuel rail pressure names from targets, warning flags, generic fuel pressure and ambiguous aliases. Engine, mixture, exhaust, drivetrain, chassis, body, electrical, hybrid and EV searches are included. No new gauge is inferred from a name.
+- Added HSCAN delivery counts, timing and per-channel results to complement the sampled history. No extra vehicle queries, permissions or uploads.
+- Review shows visible interfaces, named leads, omissions and delivered rounds. Older reports keep their original format. Saved drives and runs remain optional additions to one USB file. The parking checks still apply. See 0.4.4 below for the change to temperature display after Home.
+
+## 0.4.4 · Android build 37 · local candidate
+
+- After Home, Street, Track and My Dash can show recent oil and coolant as **LAST** while reconnecting. Each clears or refreshes independently. The 30-second limit still runs from the original reading.
+- Reject misplaced telemetry rows in V6 reports, even after a blank line or a comment. Existing V1–V5 reports keep their original rules.
+- **Advanced Logs V6** replaces the separate Gear & volunteer, 6MT and Octane recorders with one consented capture. Gear evidence is automatic. Includes platform firmware/OS identifiers, qualified gear details, existing drive readings, estimated output, selector and feed diagnostics, and optional baseline notes. Unsupported layouts remain length/timing only; ECU learning and faults are not read.
+- One reviewed USB text file can include selected saved drives and runs. No automatic history, uploads or changes to existing archives, report bytes, dashboard decoding or installer filters.
+
+## 0.4.3 · Android build 36 · local candidate
+
+- Advanced Logger V5 adds per-signal receipt counts and freshness, packet shapes, factory getter outcomes and an independent health timeline. Start and stop controls, foreground-only capture and manual USB export are unchanged.
+- A selector diagnosis distinguishes stale, unknown, unsupported and conflicting readings. On the known Canadian packet layout, code 12 can earn a **report-only** D1–D8 candidate after an observed transition from D. The dashboard still shows only its existing validated labels; a target is not a measured gear.
+- Temperature reports distinguish unchanged readings, independent oil/coolant changes and silence while RPM and gear data still arrive. Reconnect attempts and later valid returns remain separate.
+- Exact declaration checks cover engine runtime, range, fuel/economy, oil status, auxiliary battery and per-wheel tire status leads. No new vehicle reads, sensor units, fault scan or ECU-learning claims. Older private reports keep their original bytes.
+
+## 0.4.2 · Android build 35 · local candidate
+
+- Foreground auto-recovery after missing or interrupted factory temperature callbacks, capped retries and session-safe listener replacement.
+- Signal check reports retries. Advanced reports include consent-scoped registration and return events. Independent temperature expiry is unchanged.
+- Keeps the Advanced V3 format. Advanced V4 is a separate Lab test. The optional Settings companion has not changed.
+
 ## 0.4.1
 
 - The redesigned top bar pairs the N mark, drive mode and local clock. Page buttons are hidden by default.

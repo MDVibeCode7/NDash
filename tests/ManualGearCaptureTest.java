@@ -43,7 +43,7 @@ final class ManualGearCaptureTest {
         ManualGearCapture log = new ManualGearCapture(START, PRODUCT, MAY, APP_BUILD);
         log.finish(End.USER, START + 40);
         String report = log.report();
-        require(report.startsWith("NDash 6MT test v2\napp_version=0.4.1\napp_build=34\n")
+        require(report.startsWith("NDash 6MT test v2\napp_version=0.4.6\napp_build=34\n")
                         && report.contains("\ncallbacks=0\n") && report.contains("\nb4_samples=0\n")
                         && report.contains("\nspeed_samples=0\n") && report.contains("\nrpm_samples=0\n")
                         && ManualGearCapture.summary(report).startsWith("No gear callbacks received."),
@@ -282,7 +282,7 @@ final class ManualGearCaptureTest {
             String mount = "80 5 8:1 / " + usbRoot.toString().replace(" ", "\\040") + " rw - vfat /dev/block/vold/8:1 rw\n";
             Files.write(mounts, mount.getBytes(StandardCharsets.UTF_8));
             GearUsbExport usb = new GearUsbExport(scratch.toFile(), mounts.toFile(), "one.ndash");
-            String path = usb.save(recovered.text());
+            String path = usb.saveReport(recovered.text(), () -> null, () -> {});
             require(path.matches("NDash-6MT-test-[^/]+\\.txt"), "USB filename identifies the distinct 6MT schema");
             require(Arrays.equals(Files.readAllBytes(usbRoot.resolve(path)), report.getBytes(StandardCharsets.UTF_8)),
                     "USB bytes match the recovered review exactly");
@@ -291,7 +291,7 @@ final class ManualGearCaptureTest {
             Files.setPosixFilePermissions(usbRoot, PosixFilePermissions.fromString("r-x------"));
             try {
                 if (!Files.isWritable(usbRoot)) {
-                    String fallback = usb.save(recovered.text(), () -> new File[]{appUsb.toFile()});
+                    String fallback = usb.saveReport(recovered.text(), () -> new File[]{appUsb.toFile()}, () -> {});
                     require(fallback.startsWith("Android/data/one.ndash/files/NDash-6MT-test-")
                                     && Arrays.equals(Files.readAllBytes(usbRoot.resolve(fallback)), report.getBytes(StandardCharsets.UTF_8)),
                             "protected-root fallback stays on the verified USB mount with the same text and filename family");
@@ -306,7 +306,7 @@ final class ManualGearCaptureTest {
             String recoveredV1 = reopened.load();
             require(v1.equals(recoveredV1) && ManualGearCapture.summary(recoveredV1).startsWith("Earlier 6MT format"),
                     "saved v1 reports can still be reviewed, with an honest legacy summary");
-            String legacyName = usb.save(recoveredV1);
+            String legacyName = usb.saveReport(recoveredV1, () -> null, () -> {});
             require(legacyName.startsWith("NDash-6MT-test-") && Files.readAllLines(usbRoot.resolve(legacyName)).get(3).equals("7,41,0"),
                     "saved v1 export keeps the same file family and data");
             reopened.discard();

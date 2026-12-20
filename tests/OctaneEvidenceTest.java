@@ -172,7 +172,7 @@ final class OctaneEvidenceTest {
         run.acceptOctaneInventory(token, "HSCAN=getFuelLevel\n", start + 1200);
         run.stop(start + 1230, GearFeedback.End.BACKGROUND);
         String report = run.text();
-        require(report.startsWith("NDash Octane Test v1\napp_version=0.4.1\n"), "distinct report schema and version");
+        require(report.startsWith("NDash Octane Test v1\napp_version=0.4.6\n"), "distinct report schema and version");
         require(report.contains("\nrefuel_context=after_refuel\ntester_drive_mode=unknown\ntester_calibration=unknown\necu_learning_status=unavailable\n"),
                 "a selected context supplies no mode, calibration, or ECU reading");
         require(report.contains("\nstop=background\nrows=3\napi_inventory=names_only\nHSCAN=getFuelLevel\n"),
@@ -227,7 +227,7 @@ final class OctaneEvidenceTest {
                     + " rw,nosuid,nodev - vfat /dev/block/vold/8:2 rw\n").getBytes(StandardCharsets.UTF_8));
             String app = "one.ndash";
             GearUsbExport export = new GearUsbExport(scratch.toFile(), table.toFile(), app);
-            String name = export.save(recovered);
+            String name = export.saveReport(recovered, () -> null, () -> {});
             require(name.startsWith("NDash-octane-test-") && name.endsWith(".txt"), "recognizable report name");
             require(report.equals(new String(Files.readAllBytes(usb.resolve(name)), StandardCharsets.UTF_8)), "USB readback must match reviewed text");
             Path own = Files.createDirectories(usb.resolve("Android/data/" + app + "/files"));
@@ -235,12 +235,12 @@ final class OctaneEvidenceTest {
             Files.setPosixFilePermissions(usb, PosixFilePermissions.fromString("r-x------"));
             require(!Files.isWritable(usb), "fixture needs an unprivileged UID");
             try {
-                export.save(recovered, () -> new java.io.File[]{sibling.toFile()});
+                export.saveReport(recovered, () -> new java.io.File[]{sibling.toFile()}, () -> {});
                 throw new AssertionError("do not write to the old lab app's folder");
             } catch (GearUsbExport.Failure expected) {
                 require(expected.getMessage().contains("permission denied"), "expected root refusal");
             }
-            String fallback = export.save(recovered, () -> new java.io.File[]{sibling.toFile(), own.toFile()});
+            String fallback = export.saveReport(recovered, () -> new java.io.File[]{sibling.toFile(), own.toFile()}, () -> {});
             require(fallback.startsWith("Android/data/" + app + "/files/NDash-octane-test-")
                     && report.equals(new String(Files.readAllBytes(usb.resolve(fallback)), StandardCharsets.UTF_8)), "scoped fallback byte readback");
             store.discard();

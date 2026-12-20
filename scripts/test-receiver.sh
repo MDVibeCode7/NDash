@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. ./scripts/toolchain.sh
+require_jdk "$javac" "$java"
+mkdir -p build
+out="$(mktemp -d build/receiver.XXXXXX)"
+trap 'rm -rf -- "$out"' EXIT
+src=ndash/src/main/java/one/ndash
+"$javac" -encoding UTF-8 --release 8 -d "$out" -sourcepath tests/receiver:ndash/src/main/java:ndash/src/compile-stubs/java \
+  "$src/FactoryNModeFeed.java" "$src/PerformanceTelemetry.java" tests/receiver/RecoveryTest.java
+"$java" -cp "$out" one.ndash.RecoveryTest

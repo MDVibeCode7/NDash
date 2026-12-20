@@ -183,7 +183,7 @@ final class AdvancedV2Test {
         a.mode(132, 13);
         g.stop(150, GearFeedback.End.USER);
         String s = g.text();
-        require(s.startsWith("NDash Advanced Log v3\n") && s.contains("\nmode_events=6\n"), "missing V2 history");
+        require(s.startsWith("NDash Advanced Log v7\n") && s.contains("\nmode_events=6\n"), "missing V2 history");
         require(s.contains("\nmode,21,0,NORMAL\nmode,21,1,SPORT\nmode,22,15,UNKNOWN\n"
                 + "mode,30,2,ECO\nmode,31,255,UNKNOWN\nmode,31,255,UNKNOWN\n"), "lost event between polls");
         require(!s.contains(",13,CUSTOM_2") && AdvancedLog.complete(s), "consent or seal");

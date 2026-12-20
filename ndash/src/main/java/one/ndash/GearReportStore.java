@@ -69,8 +69,8 @@ final class GearReportStore {
         }
     }
 
-    private static boolean complete(String report) {
-        if (!report.endsWith("\n")) return false;
+    static boolean complete(String report) {
+        if (report == null || !report.endsWith("\n")) return false;
         if (AdvancedLog.isReport(report)) return AdvancedLog.complete(report);
         if (ManualGearCapture.isReport(report)) return ManualGearCapture.hasReportColumns(report);
         if (OctaneEvidence.isReport(report)) return report.contains("\n" + OctaneEvidence.POLL_COLUMNS + "\n");

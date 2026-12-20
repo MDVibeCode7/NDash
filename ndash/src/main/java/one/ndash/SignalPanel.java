@@ -29,12 +29,12 @@ final class SignalPanel extends LinearLayout {
     private long previousUpdate = Long.MIN_VALUE;
 
     SignalPanel(Context context, DashStyle style, DashboardUnits units, boolean narrow, Runnable goToLogs,
-                Runnable gearTools) {
+                Runnable advancedLogs) {
         super(context);
         setOrientation(VERTICAL);
         feed = style.label("Checking factory feeds…", 15, style.theme.dim);
         Button boost = style.button("Compare boost from a log  ›", v -> goToLogs.run());
-        Button gear = style.button("Gear & volunteer report  ›", v -> gearTools.run());
+        Button gear = style.button("Advanced Logs V7  ›", v -> advancedLogs.run());
         if (narrow) {
             style.below(this, feed, 0, -2);
             style.below(this, boost, 5, -2);
@@ -172,7 +172,8 @@ final class SignalPanel extends LinearLayout {
         previousUpdate = now;
         Frame motor = engine.readings(now);
         TemperatureSamples temperatures = engine.temperatureSamples();
-        text(feed, carStatus.label + "  /  " + engine.status(motor, now));
+        String recovery = engine.recoveryStatus();
+        text(feed, carStatus.label + "  /  " + engine.status(motor, now) + (recovery.isEmpty() ? "" : "\n" + recovery));
         for (FeedRow row : feedRows) row.render(feeds.snapshot(row.source, now));
         for (Reading row : readings) {
             Metric metric = row.metric;

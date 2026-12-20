@@ -28,7 +28,11 @@ final class MyDashLayout {
 
     enum Face {
         DIGITAL("Digital tile", 1), RETRO("Retro round", 2), MOTORSPORT("Motorsport bar", 1),
-        SWEEP("Arc sweep", 2), SEGMENTS("Segment strip", 1), STEERING_ROAD("Steering road", 3, 2);
+        SWEEP("Arc sweep", 2), SEGMENTS("Segment strip", 1), STEERING_ROAD("Steering road", 3, 2),
+        LED("LED digits", 1), CHEVRONS("Rally chevrons", 1), RULER("HUD ruler", 1),
+        DOTS("Dot matrix", 1), WEDGE("Rising wedge", 1), TWIN("Twin stacks", 1),
+        HALO("Halo ring", 2), NEEDLE("Club needle", 2), TURBINE("Turbine dial", 2),
+        TOWER("Vertical column", 2), HEX("Hex frame", 2), POD("Side pod", 2);
 
         final String label;
         final int minColumns, minRows;

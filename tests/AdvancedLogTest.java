@@ -214,7 +214,7 @@ final class AdvancedLogTest {
             require(text.equals(new GearReportStore(p.toFile()).load()),"private recovery");
             Files.write(table,("119 15 0:50 / "+usb.toString().replace(" ","\\040")+" rw,nosuid,nodev - vfat /dev/block/vold/8:2 rw\n").getBytes(StandardCharsets.UTF_8));
             GearUsbExport dest=new GearUsbExport(p.toFile(),table.toFile(),"one.ndash");
-            try { dest.save(text); throw new AssertionError("no unguarded USB export"); }
+            try { dest.saveReport(text, () -> null, null); throw new AssertionError("no unguarded USB export"); }
             catch (IOException expected) { require(usb.toFile().list().length==0,"no output"); }
             int[] calls={0};
             try { dest.saveAdvanced(text,()->null,()->{ if(++calls[0]>=3) throw new GearUsbExport.Unavailable("expired"); });

@@ -20,6 +20,13 @@ final class TemperatureSamples {
         this.coolant = coolant;
     }
 
+    // Carry only displayable values. Original receipt times still govern each expiry;
+    // no packet, fresh frame or recovery evidence is created for the new session.
+    TemperatureSamples forResume(long now) {
+        Reading a = oil.held(now), b = coolant.held(now);
+        return a == Reading.EMPTY && b == Reading.EMPTY ? EMPTY : new TemperatureSamples(-1, a, b);
+    }
+
     TemperatureSamples accept(Frame frame, long now) {
         if (now < 0 || now < packetAt) return this;
         return new TemperatureSamples(now, oil.accept(frame.get(Metric.OIL_TEMP), now), coolant.accept(frame.get(Metric.COOLANT_TEMP), now));
@@ -47,6 +54,11 @@ final class TemperatureSamples {
             this.value = value;
             this.seenAt = seenAt;
             this.latestValid = latestValid;
+        }
+
+        private Reading held(long now) {
+            if (Float.isNaN(display(now))) return EMPTY;
+            return latestValid ? new Reading(value, seenAt, false) : this;
         }
 
         private Reading accept(float sample, long now) {

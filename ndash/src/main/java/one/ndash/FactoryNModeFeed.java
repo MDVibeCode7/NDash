@@ -36,6 +36,8 @@ final class FactoryNModeFeed {
     private HandlerThread thread;
     private Handler worker;
     private Session session;
+    // Only the foreground lifecycle may hand off an immutable pair. Never persisted.
+    private TemperatureSamples pausedTemperatures = TemperatureSamples.EMPTY;
 
     FactoryNModeFeed(Context context, Handler main, Runnable onUpdate, GearFeedback feedback) {
         this.context = context.getApplicationContext();
@@ -64,6 +66,14 @@ final class FactoryNModeFeed {
 
     void start() { start(null); }
 
+    void restart(DriveModeLink.Last last, boolean manual) {
+        // A resume follows pause(), which already retired the old callback. Manual reconnect starts clean.
+        if (manual || session != null) stop();
+        AdvancedLog log = manual ? feedback.advancedScope() : null;
+        if (log != null) log.listener(SystemClock.elapsedRealtime(), "MANUAL", false);
+        start(last);
+    }
+
     void start(DriveModeLink.Last last) {
         if (session != null) return;
         if (thread == null) {
@@ -72,6 +82,8 @@ final class FactoryNModeFeed {
             worker = new Handler(thread.getLooper());
         }
         final Session opening = new Session(main, onUpdate, feedback);
+        opening.temperatures = pausedTemperatures.forResume(SystemClock.elapsedRealtime());
+        pausedTemperatures = TemperatureSamples.EMPTY;
         if (followMode) opening.driveLink = new DriveModeLink(SystemClock.elapsedRealtimeNanos(), last);
         session = opening;
         DriveModeLink initial = opening.driveLink;
@@ -81,15 +93,45 @@ final class FactoryNModeFeed {
         });
     }
 
+    // Called by the existing foreground sample tick, never from a draw or an extra polling loop.
+    void maintain(long now, long motionAt) {
+        final Session active = session;
+        if (active == null) return;
+        synchronized (active) {
+            if (!active.recoveryEligible || !active.recovery.queue(now, motionAt)) return;
+        }
+        worker.post(() -> active.refresh(context));
+    }
+
+    void noteListener(AdvancedLog log) {
+        if (session != null) synchronized (session) {
+            log.initialListener(session.recovery.state, session.recovery.attemptsUsed());
+        }
+    }
+
+    String recoveryStatus() {
+        if (session == null) return "";
+        synchronized (session) { return session.recovery.caption(); }
+    }
+
+    // Revoke immediately, even if a callback or worker holds Session during pause cleanup.
+    void suspendRecovery() {
+        Session active = session;
+        if (active != null) active.recoveryEligible = false;
+    }
+
     void stop() { disconnect(false); }
 
     DriveModeLink.Last pause() { return disconnect(true); }
 
-    private DriveModeLink.Last disconnect(boolean rememberMode) {
+    private DriveModeLink.Last disconnect(boolean rememberForResume) {
+        suspendRecovery();
+        pausedTemperatures = TemperatureSamples.EMPTY;
         final Session closing = session;
         session = null;
         if (closing == null) return null;
-        DriveModeLink.Last last = closing.detach(rememberMode);
+        DriveModeLink.Last last = closing.detach(rememberForResume);
+        if (rememberForResume) pausedTemperatures = closing.temperatures;
         worker.post(new Runnable() {
             @Override public void run() { closing.unregister(); }
         });
@@ -144,7 +186,12 @@ final class FactoryNModeFeed {
     String selectorStatus(long now) {
         Session current = session;
         if (current != null) {
-            if (current.closed) return "Factory gear data unavailable · " + current.status;
+            synchronized (current) {
+                FeedRecovery.State state = current.recovery.state;
+                if (current.closed || state == FeedRecovery.State.DENIED || state == FeedRecovery.State.UNAVAILABLE
+                        || (state == FeedRecovery.State.DETACH_FAILED && current.activeListener == null))
+                    return "Factory gear data unavailable · " + current.status;
+            }
             if (current.dctPreview.detected()) return "DCT detected · selector uses fresh readings only";
             return current.selector.compatibilityStatus(now);
         }
@@ -193,12 +240,16 @@ final class FactoryNModeFeed {
     static final class DashboardFrame {
         final long at;
         final Frame readings;
+        // Same instant as readings, including the display-only LAST state for each gauge.
+        final TemperatureSamples temperatures;
         final ShiftPattern.Cue cue;
 
         final long rpmAt;
         final long tributeNs;
 
-        DashboardFrame(long at, Frame readings, ShiftPattern.Cue cue, long rpmAt, long tributeNs) {
+        DashboardFrame(long at, Frame readings, TemperatureSamples temperatures, ShiftPattern.Cue cue,
+                       long rpmAt, long tributeNs) {
+            this.temperatures = temperatures;
             this.rpmAt = rpmAt;
             this.tributeNs = tributeNs;
             this.at = at;
@@ -209,7 +260,8 @@ final class FactoryNModeFeed {
 
     private static DashboardFrame noDashboard(ShiftPattern pattern, long now) {
         pattern.reset();
-        return new DashboardFrame(now, PerformanceTelemetry.vehicleUnavailable(), ShiftPattern.Cue.NORMAL, -1, -1);
+        return new DashboardFrame(now, PerformanceTelemetry.vehicleUnavailable(), TemperatureSamples.EMPTY,
+                ShiftPattern.Cue.NORMAL, -1, -1);
     }
 
     TemperatureSamples temperatureSamples() { return session == null ? TemperatureSamples.EMPTY : session.temperatures; }
@@ -260,6 +312,7 @@ final class FactoryNModeFeed {
     }
 
     private static final class Session {
+        volatile boolean recoveryEligible = true; // Only a new foreground session can restore this.
         volatile boolean closed;
         volatile DriveModeLink driveLink;
 
@@ -277,6 +330,8 @@ final class FactoryNModeFeed {
         private final SignalHealth health = new SignalHealth();
         private final FeedHealth feeds = new FeedHealth();
         private Registration registration;
+        private final FeedRecovery recovery = new FeedRecovery();
+        private Object activeListener;
         private final Handler main;
         private final GearFeedback feedback;
         private final ConfirmedDctSelector selector = new ConfirmedDctSelector(
@@ -301,11 +356,11 @@ final class FactoryNModeFeed {
             this.feedback = feedback;
         }
 
-        void acceptPower(byte[] packet) {
+        private void acceptPower(byte[] packet, Object source) {
             AdvancedLog log = feedback.advancedScope();
             long receivedNs = SystemClock.elapsedRealtimeNanos();
             synchronized (this) {
-                if (closed) return;
+                if (closed || source != activeListener) return;
                 // Compare receipt order before rounding, including callbacks in the same displayed millisecond.
                 boolean newest = power == null || receivedNs > power.receivedNs;
                 if (!newest && !NModeOutput.referencePage(packet)) return;
@@ -314,27 +369,28 @@ final class FactoryNModeFeed {
                 float rpm = readings.get(Metric.RPM);
                 boolean outputChanged = output.acceptPower(packet, rpm, newest, receivedNs, now);
                 tribute.observe(rpm, newest, receivedNs);
+                if (log != null) log.powerNs(receivedNs, readings, packet, newest, now);
                 if (newest) {
                     TimedFrame observation = new TimedFrame(readings, packet, receivedNs);
                     health.observe(readings, observation.timestamp);
                     if (!Float.isNaN(rpm)) feeds.observe(FeedHealth.Feed.POWER, observation.timestamp);
+                    recovery.rpm(observation.timestamp, rpm);
                     peakBoost = PerformanceTelemetry.retainPeak(peakBoost, readings.get(Metric.BOOST));
                     power = observation;
                     if (driveLink != null && !Float.isNaN(rpm)) {
                         driveLink.heartbeat(observation.timestamp);
                     }
-                    if (log != null) log.power(observation.timestamp, readings, packet);
                 }
                 if (outputChanged) health.observe(output.readings(now), now);
                 if (newest || outputChanged) notifyChanged();
             }
         }
 
-        void acceptFriction(byte[] packet) {
+        private void acceptFriction(byte[] packet, Object source) {
             AdvancedLog log = feedback.advancedScope();
             long at = SystemClock.elapsedRealtime();
             synchronized (this) {
-                if (closed) return;
+                if (closed || source != activeListener) return;
                 long now = SystemClock.elapsedRealtime();
                 output.acceptFriction(packet, now);
                 acceleration.accept(packet, now);
@@ -342,32 +398,33 @@ final class FactoryNModeFeed {
                 Frame axes = acceleration.readings(now);
                 health.observe(axes, now);
                 if (axes.hasReadings()) feeds.observe(FeedHealth.Feed.CHASSIS, at);
-                if (log != null) log.chassis(at, axes);
+                if (log != null) log.chassis(at, axes, packet == null ? -1 : packet.length, packet);
                 notifyChanged();
             }
         }
 
-        void acceptTemperatures(byte[] packet) {
+        private void acceptTemperatures(byte[] packet, Object source) {
             AdvancedLog log = feedback.advancedScope();
             long at = SystemClock.elapsedRealtime();
             synchronized (this) {
-                if (closed) return;
+                if (closed || !recoveryEligible || source != activeListener) return;
                 Frame frame = PerformanceTelemetry.nModeTemperatures(packet);
-                temperatures = temperatures.accept(frame, SystemClock.elapsedRealtime());
+                temperatures = temperatures.accept(frame, at);
+                if (recovery.temperature(at, frame.hasReadings())) recovery.recovered();
                 if (frame.hasReadings()) feeds.observe(FeedHealth.Feed.TEMPERATURE, at);
-                if (log != null) log.temperature(at, frame);
+                if (log != null) log.temperature(at, frame, packet == null ? -1 : packet.length);
                 notifyChanged();
             }
         }
 
-        void acceptSelector(byte[] packet) {
+        private void acceptSelector(byte[] packet, Object source) {
             // Snapshot the consent scope and cached poll before waiting behind another receive event.
             AdvancedLog log = feedback.advancedScope();
             ManualGearCapture manualScope = feedback.manualTestScope();
             DctSelectorPreview.ParkSnapshot parkAtReceive = dctPreview.parkSnapshot();
             long receivedAt = SystemClock.elapsedRealtime();
             synchronized (this) {
-                if (closed) return;
+                if (closed || source != activeListener) return;
                 long now = SystemClock.elapsedRealtime();
                 if (packet != null && packet.length == 41) feeds.observe(FeedHealth.Feed.GEAR, receivedAt);
                 boolean changed = selector.accept(packet, receivedAt);
@@ -383,8 +440,8 @@ final class FactoryNModeFeed {
         }
 
         synchronized void acceptDriveProfile(int valid, byte[] deviceOnStatus, GearFeedback.ModeScope scope,
-                                             int modeRaw, long receivedNs, DriveModeLink link) {
-            if (closed) return;
+                                             int modeRaw, long receivedNs, DriveModeLink link, Object source) {
+            if (closed || source != activeListener) return;
             long now = SystemClock.elapsedRealtime();
             ConfirmedDctSelector.ProfileEvent profile;
             if (selector.supportsFirmware()) {
@@ -397,7 +454,10 @@ final class FactoryNModeFeed {
                 link.report(profile == null ? -1 : modeRaw, receivedNs);
                 notifyChanged();
             }
-            if (profile == null) return;
+            if (profile == null) {
+                if (scope != null) feedback.rejectedProfile(scope, receivedNs / 1_000_000L);
+                return;
+            }
             feeds.observe(FeedHealth.Feed.MODE, receivedNs / 1_000_000L);
             if (scope != null) feedback.recordModeNs(scope, profile, modeRaw, receivedNs);
             if (profile.qualificationChanged) notifyChanged();
@@ -414,7 +474,8 @@ final class FactoryNModeFeed {
             if (closed) return noDashboard(pattern, now);
             Frame readings = mergeReadings(now);
             ShiftPattern.Cue cue = pattern.step(enabled, readings.get(Metric.RPM), power == null ? -1 : power.timestamp, now);
-            return new DashboardFrame(now, readings, cue, power == null ? -1 : power.timestamp, tribute.freshAt(nowNs));
+            return new DashboardFrame(now, readings, temperatures, cue,
+                    power == null ? -1 : power.timestamp, tribute.freshAt(nowNs));
         }
 
         private Frame mergeReadings(long now) {
@@ -433,6 +494,7 @@ final class FactoryNModeFeed {
             DriveModeLink.Last last = rememberMode && !closed && driveLink != null
                     ? driveLink.remember(SystemClock.elapsedRealtime()) : null;
             closed = true;
+            activeListener = null;
             driveLink = null;
             dctPreview.stop();
             onUpdate = null;
@@ -448,7 +510,7 @@ final class FactoryNModeFeed {
         // Capture the registration on its worker; only the dedicated thread calls the getter.
         void readInitialMode(DriveModeLink expected) {
             final Registration current = registration;
-            if (expected == null || closed || expected != driveLink || current == null) return;
+            if (expected == null || !recoveryEligible || expected != driveLink || current == null) return;
             if (!MODE_READ_BUSY.compareAndSet(false, true)) return;
             try {
                 Thread reader = new Thread(() -> {
@@ -467,45 +529,125 @@ final class FactoryNModeFeed {
             }
         }
 
-        synchronized void initialMode(DriveModeLink expected, int raw, long startedNs) {
-            if (closed || driveLink != expected) return;
+        synchronized void initialMode(DriveModeLink expected, int raw, long startedNs, Object source) {
+            if (closed || source != activeListener || driveLink != expected) return;
             expected.snapshot(raw, startedNs, SystemClock.elapsedRealtime());
             notifyChanged();
         }
 
+        // Only the listener worker changes registrations. No OEM call holds the receive lock.
         void open(Context context) {
-            if (closed) return;
+            synchronized (this) {
+                if (!recoveryEligible) return;
+                recovery.opened(SystemClock.elapsedRealtime());
+            }
+            connect(context, null);
+        }
+
+        void refresh(Context context) {
+            Registration old;
+            synchronized (this) {
+                if (!recoveryEligible) return;
+                FeedRecovery.Reason cause = recovery.begin(SystemClock.elapsedRealtime());
+                if (cause == null) return; // Data returned while queued.
+                AdvancedLog log = feedback.advancedScope();
+                if (log != null) log.listener(SystemClock.elapsedRealtime(), cause.name(), true);
+                if (!recoveryEligible) return;
+                old = registration;
+                activeListener = null;
+            }
+            if (!recoveryEligible) return; // Leave teardown to pause().
+            if (!release(old)) {
+                synchronized (this) {
+                    if (!closed && old != null) activeListener = old.listener;
+                    recovery.state = FeedRecovery.State.DETACH_FAILED;
+                    if (!closed) event(recovery.state.name());
+                }
+                return; // Never risk two active listeners.
+            }
+            registration = null;
+            connect(context, old);
+        }
+
+        private void event(String name) {
+            AdvancedLog log = feedback.advancedScope();
+            if (log != null) log.listener(SystemClock.elapsedRealtime(), name, false);
+        }
+
+        private void connect(Context context, Registration old) {
+            if (!recoveryEligible) return;
+            FeedRecovery.State result;
             try {
                 ClassLoader loader = context.getClassLoader();
                 Class.forName("com.hkmc.micom.NModeManager", false, loader);
                 Class.forName("com.hkmc.micom.NModeListener", false, loader);
+                if (!recoveryEligible) return;
                 registration = new Registration(context, this);
-                registration.register();
-                status = "Waiting for N Mode boost";
+                if (!subscribe(registration)) return;
+                result = FeedRecovery.State.REGISTERED;
             } catch (ClassNotFoundException | LinkageError missing) {
-                status = "N Mode interface unavailable";
-                unregister();
+                result = FeedRecovery.State.UNAVAILABLE;
             } catch (SecurityException denied) {
-                status = "N Mode access denied";
-                unregister();
+                result = FeedRecovery.State.DENIED;
             } catch (RuntimeException failed) {
-                status = "N Mode connection failed";
-                unregister();
+                result = FeedRecovery.State.RETRYABLE;
             }
-            notifyChanged();
+            if (result != FeedRecovery.State.REGISTERED) {
+                synchronized (this) { activeListener = null; }
+                if (!release(registration)) result = FeedRecovery.State.DETACH_FAILED;
+                else registration = null;
+                if (old != null && recoveryEligible && result == FeedRecovery.State.RETRYABLE) {
+                    event("RESTORE_ATTEMPT");
+                    if (!recoveryEligible) return;
+                    // Replacement registration failed. Restore the previous subscription if possible.
+                    try {
+                        // Reuse the known manager, never the retired callback identity.
+                        registration = old.replacement(context, this);
+                        if (!subscribe(registration)) return;
+                        result = FeedRecovery.State.REGISTERED;
+                    } catch (RuntimeException | LinkageError failed) {
+                        synchronized (this) { activeListener = null; }
+                        if (!release(registration)) result = FeedRecovery.State.DETACH_FAILED;
+                        else {
+                            registration = null;
+                            if (failed instanceof SecurityException) result = FeedRecovery.State.DENIED;
+                            if (failed instanceof LinkageError) result = FeedRecovery.State.UNAVAILABLE;
+                        }
+                    }
+                }
+            }
+            synchronized (this) {
+                if (!recoveryEligible) return;
+                recovery.state = result;
+                event(result.name());
+                switch (result) {
+                    case REGISTERED: status = "Waiting for N Mode boost"; break;
+                    case DENIED: status = "N Mode access denied"; break;
+                    case UNAVAILABLE: status = "N Mode interface unavailable"; break;
+                    default: status = "N Mode connection failed";
+                }
+                notifyChanged();
+            }
+        }
+
+        private boolean subscribe(Registration next) {
+            synchronized (this) {
+                if (!recoveryEligible) { registration = null; return false; }
+                activeListener = next.listener;
+            }
+            if (!recoveryEligible) { registration = null; return false; }
+            next.register();
+            return true;
+        }
+
+        private boolean release(Registration old) {
+            if (old == null) return true;
+            try { old.unregister(); return true; }
+            catch (RuntimeException | LinkageError unavailable) { return false; }
         }
 
         void unregister() {
-            synchronized (this) {
-                closed = true;
-                dctPreview.stop();
-            }
-            if (registration == null) return;
-            try {
-                registration.unregister();
-            } catch (RuntimeException | LinkageError unavailable) {
-                // A late callback is dropped when the session has closed.
-            }
+            release(registration);
             registration = null;
         }
     }
@@ -516,7 +658,15 @@ final class FactoryNModeFeed {
         private final ReadListener listener;
 
         Registration(Context context, final Session session) {
-            manager = new NModeManager(context);
+            this(context, session, new NModeManager(context));
+        }
+
+        Registration replacement(Context context, Session session) {
+            return new Registration(context, session, manager);
+        }
+
+        private Registration(Context context, Session session, NModeManager owner) {
+            manager = owner;
             ReadListener profile = profileListener(context, session);
             listener = profile != null ? profile : new ReadListener(session);
         }
@@ -559,10 +709,10 @@ final class FactoryNModeFeed {
         ReadListener(Session session) { this.session = session; }
         void readMode(NModeManager manager, DriveModeLink expected) throws ReflectiveOperationException { }
 
-        @Override public void onPowerTorqueTurboBoostReceived(byte[] packet) { session.acceptPower(packet); }
-        @Override public void onOilCoolantTemperature(byte[] packet) { session.acceptTemperatures(packet); }
-        @Override public void onGForceDataReceived(byte[] packet) { session.acceptFriction(packet); }
-        @Override public void onNAddInfoReceived(byte[] packet) { session.acceptSelector(packet); }
+        @Override public void onPowerTorqueTurboBoostReceived(byte[] packet) { session.acceptPower(packet, this); }
+        @Override public void onOilCoolantTemperature(byte[] packet) { session.acceptTemperatures(packet, this); }
+        @Override public void onGForceDataReceived(byte[] packet) { session.acceptFriction(packet, this); }
+        @Override public void onNAddInfoReceived(byte[] packet) { session.acceptSelector(packet, this); }
     }
 
     /** Only resolved when the drive-profile callback has a compatible public payload. */
@@ -580,7 +730,7 @@ final class FactoryNModeFeed {
             if (value == null || ConfirmedDctSelector.modeOnly(value.mIsValid, value.mDeviceOnStatus,
                     SystemClock.elapsedRealtime()) == null) return;
             // Do not route a read through the DCT, Park, or volunteer report callbacks.
-            session.initialMode(expected, modeField.getByte(value) & 255, startedNs);
+            session.initialMode(expected, modeField.getByte(value) & 255, startedNs, this);
         }
 
         @Override public void onIndividualDriveModeChanged(DriveMode mode) {
@@ -588,17 +738,17 @@ final class FactoryNModeFeed {
             long receivedNs = SystemClock.elapsedRealtimeNanos();
             if (session.closed) return;
             DriveModeLink link = session.driveLink;
+            GearFeedback.ModeScope scope = modeField == null ? null : session.modeScope(receivedNs / 1_000_000L);
             if (mode == null) {
-                if (link != null) session.acceptDriveProfile(0, null, null, -1, receivedNs, link);
+                if (link != null || scope != null) session.acceptDriveProfile(0, null, scope, -1, receivedNs, link, this);
                 return;
             }
-            GearFeedback.ModeScope scope = modeField == null ? null : session.modeScope(receivedNs / 1_000_000L);
             int raw = -1;
             if (modeField != null && (scope != null || link != null)) {
                 try { raw = modeField.getByte(mode) & 255; }
                 catch (IllegalAccessException | IllegalArgumentException unavailable) { /* Keep profile evidence without the code. */ }
             }
-            session.acceptDriveProfile(mode.mIsValid, mode.mDeviceOnStatus, scope, raw, receivedNs, link);
+            session.acceptDriveProfile(mode.mIsValid, mode.mDeviceOnStatus, scope, raw, receivedNs, link, this);
         }
     }
 }

@@ -9,7 +9,7 @@ import one.ndash.PerformanceTelemetry.Metric;
 /** A bounded, local, opt-in drive report. No I/O, wall clock, or raw frame storage. */
 final class GearFeedback {
     static final String HEADER = "NDash gear feedback v1\n";
-    static final String APP_VERSION = "0.4.1";
+    static final String APP_VERSION = "0.4.6";
     static final int DURATION_MINUTES = 20;
     static final long DURATION_MS = 60_000L * DURATION_MINUTES;
     private static final float TEST_STOPPED_KMH = 0.5f;
@@ -26,9 +26,10 @@ final class GearFeedback {
             + "g_long_x1000,g_lat_x1000,power_hp_x1000,torque_lbft_x1000,battery_soc_pct_x1000,"
             + "drive_mode_raw,drive_profile_mask,drive_profile_age_ms,gear_callback_age_ms,dct_qualification,dct_readout";
     enum Transmission {
-        DCT("dct"), MANUAL("manual"), UNSPECIFIED("unspecified");
-        final String id;
-        Transmission(String id) { this.id = id; }
+        DCT("dct", "DCT"), MANUAL("manual", "6MT (clutch pedal)"), UNSPECIFIED("unspecified", "Automatic / not sure");
+        final String id, label;
+        Transmission(String id, String label) { this.id = id; this.label = label; }
+        @Override public String toString() { return label; }
     }
     enum End {
         USER("user"), BACKGROUND("background"), TIME_LIMIT("time_limit"), ROW_LIMIT("row_limit");
@@ -55,16 +56,47 @@ final class GearFeedback {
 
     AdvancedLog advancedScope() { return advanced; }
 
+    AdvancedLog startAdvanced(OctaneEvidence.Phase phase, OctaneEvidence.CalibrationNote calibration,
+                             String product, String build, long now) {
+        return startAdvanced(phase, calibration, product, build, now, null, -1);
+    }
     synchronized AdvancedLog startAdvanced(OctaneEvidence.Phase phase, OctaneEvidence.CalibrationNote calibration,
-                                           String product, String build, long now) {
-        if (phase == null || calibration == null || !start(Transmission.UNSPECIFIED, product, build, now)) return null;
+                                           String product, String build, long now, String appPackage, int appBuild) {
+        return startAdvanced(phase, OctaneEvidence.DriveModeNote.UNKNOWN, calibration, product, build, now,
+                appPackage, appBuild, Transmission.UNSPECIFIED, UnifiedEvidence.Device.UNKNOWN);
+    }
+
+    synchronized AdvancedLog startAdvanced(OctaneEvidence.Phase phase, OctaneEvidence.DriveModeNote mode,
+                                           OctaneEvidence.CalibrationNote calibration, String product, String build,
+                                           long now, String appPackage, int appBuild, Transmission choice, UnifiedEvidence.Device device) {
+        if (phase == null || mode == null || calibration == null || choice == null || device == null
+                || !start(choice, product, build, now)) return null;
         modeScope = new ModeScope(); // Named factory mode field is independent of raw gearbox layout.
-        return advanced = new AdvancedLog(now, decodeGear, phase, calibration);
+        return advanced = new AdvancedLog(now, decodeGear && choice != Transmission.MANUAL,
+                phase, mode, calibration, appPackage, appBuild, choice, this.product, this.build, device);
     }
 
     synchronized void pollAdvanced(long now, Frame frame, long at, float rawSelector, float park) {
+        pollAdvanced(now, frame, at, rawSelector, park, null, null, null);
+    }
+
+    synchronized void pollAdvanced(long now, Frame frame, long at, float rawSelector, float park,
+                                   FactoryGetter.Status selectorStatus, FactoryGetter.Status parkStatus, FactoryGetter.Status batteryStatus) {
+        pollAdvanced(now, frame, at, rawSelector, park, selectorStatus, parkStatus, batteryStatus, null);
+    }
+
+    synchronized void pollAdvanced(long now, Frame frame, long at, float rawSelector, float park,
+                                   FactoryGetter.Status selectorStatus, FactoryGetter.Status parkStatus,
+                                   FactoryGetter.Status batteryStatus, String hscanStatus) {
+        pollAdvanced(now, frame, at, rawSelector, park, selectorStatus, parkStatus, batteryStatus, hscanStatus, null);
+    }
+
+    synchronized void pollAdvanced(long now, Frame frame, long at, float rawSelector, float park,
+                                   FactoryGetter.Status selectorStatus, FactoryGetter.Status parkStatus,
+                                   FactoryGetter.Status batteryStatus, String hscanStatus, ConfirmedDctSelector.Detection detection) {
         if (advanced != null && advanced.full()) stop(now, End.ROW_LIMIT);
-        else if (advanced != null && inside(now)) advanced.poll(now, frame, at, rawSelector, park);
+        else if (advanced != null && inside(now)) advanced.poll(now, frame, at, rawSelector, park,
+                selectorStatus, parkStatus, batteryStatus, hscanStatus, detection);
     }
 
     boolean active() { return capturing; }
@@ -106,6 +138,10 @@ final class GearFeedback {
         recordMode(scope, profile, raw, receivedAt, false);
     }
 
+    synchronized void rejectedProfile(ModeScope scope, long at) {
+        if (scope != null && scope == modeScope && advanced != null) advanced.rejectedProfile(at);
+    }
+
     void recordModeNs(ModeScope scope, ConfirmedDctSelector.ProfileEvent profile, int raw, long receivedNs) {
         recordMode(scope, profile, raw, receivedNs, true);
     }
@@ -114,8 +150,7 @@ final class GearFeedback {
                                          long receivedAt, boolean nanos) {
         if (scope == null || scope != modeScope || profile == null || !inside(profile.observedAt)) return;
         if (advanced != null) {
-            if (nanos) advanced.modeNs(receivedAt, raw);
-            else advanced.mode(receivedAt, raw);
+            advanced.mode(receivedAt, raw, profile.mask, nanos);
             return;
         }
         modeRaw = raw >= 0 && raw <= 255 ? raw : -1;
@@ -219,7 +254,17 @@ final class GearFeedback {
         if (lastGearAt >= 0 && now - lastGearAt < GEAR_STEP_MS) return;
         int length = packet == null ? 0 : packet.length;
         StringBuilder row = new StringBuilder().append(length);
-        if (decodeGear && (length == 19 || length == 41)) {
+        appendGearFields(row, decodeGear, packet);
+        String sample = row.toString();
+        if (sample.equals(lastGear)) return;
+        lastGear = sample;
+        lastGearAt = now;
+        if (reserve(now)) body.append("gear,").append(now - started).append(',').append(sample).append('\n');
+    }
+
+    static void appendGearFields(StringBuilder row, boolean matched, byte[] packet) {
+        int length = packet == null ? 0 : packet.length;
+        if (matched && (length == 19 || length == 41)) {
             row.append(',').append(packet[length == 19 ? 3 : 19] & 255);
             for (int offset : GEAR_FIELDS) row.append(',').append(packet[offset] & 255);
             if (length == 41) {
@@ -229,11 +274,6 @@ final class GearFeedback {
                         .append(packet[39] & 255).append(',').append(atWord < 255 ? 1 : 0);
             } else row.append(",,,,");
         } else row.append(EMPTY_PACKET_FIELDS);
-        String sample = row.toString();
-        if (sample.equals(lastGear)) return;
-        lastGear = sample;
-        lastGearAt = now;
-        if (reserve(now)) body.append("gear,").append(now - started).append(',').append(sample).append('\n');
     }
 
     void poll(long now, float rawSelector, float rawPark, float kmh, float rpm, long rpmAge) {

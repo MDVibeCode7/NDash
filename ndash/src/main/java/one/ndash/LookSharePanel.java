@@ -32,14 +32,18 @@ final class LookSharePanel extends LinearLayout {
     /** UI-owned lease for one USB request. The worker reads only a published same-poll Park timestamp. */
     static final class UsbRequest implements GearUsbExport.SaveGuard {
         private volatile long parkedAt;
-        UsbRequest(long parkedAt) { this.parkedAt = parkedAt; }
+        private final boolean manualStopped;
+        UsbRequest(long parkedAt) { this(parkedAt, false); }
+        UsbRequest(long parkedAt, boolean manualStopped) { this.parkedAt = parkedAt; this.manualStopped = manualStopped; }
         void renew(long time) { if (parkedAt >= 0) parkedAt = time; }
         void cancel() { parkedAt = -1; }
         @Override public void check() throws GearUsbExport.Unavailable {
             long at = parkedAt, now = SystemClock.elapsedRealtime();
-            if (at < 0 || at > now || now - at >= ConfirmedDctSelector.DISPLAY_AGE_MS) {
-                throw new GearUsbExport.Unavailable("Park signal unavailable. USB transfer canceled.");
-            }
+            boolean valid = manualStopped ? GearFeedback.manualTestStopped(0, at, now)
+                    : at >= 0 && at <= now && now - at < ConfirmedDctSelector.DISPLAY_AGE_MS;
+            if (!valid) throw new GearUsbExport.Unavailable(manualStopped
+                    ? "Stopped speed no longer confirmed. USB transfer canceled."
+                    : "Park signal unavailable. USB transfer canceled.");
         }
     }
 

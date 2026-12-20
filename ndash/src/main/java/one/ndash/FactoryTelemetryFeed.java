@@ -27,9 +27,7 @@ final class FactoryTelemetryFeed {
     private static final String LIBRARY = "com.hkmc.ext.hcan";
     private static final String SERVICE = "tm_hscan_service";
     private static final String SPEED_API = "com.hkmc.telematics.hscan.tm_interface.ITM_HSCANService";
-    // Delay after a completed read round: no more than eight rounds a second,
-    // with no back-to-back catch-up calls if the factory service is slow.
-    private static final long INTERVAL_MS = 125;
+    interface Dashboard { boolean active(); }
     private static final long TIMEOUT_MS = 1500;
     private static final int SELECTOR_HISTORY_LIMIT = 6;
 
@@ -63,11 +61,13 @@ final class FactoryTelemetryFeed {
     private final Context context;
     private final Handler main;
     private final Listener listener;
+    private final Dashboard dashboard;
     private Poll poll;
     private SelectorBatteryDetails latestDetails;
     private final ArrayList<SelectorBatteryDetails> recentSelectors = new ArrayList<>(SELECTOR_HISTORY_LIMIT);
 
-    FactoryTelemetryFeed(Context context, Handler main, Listener listener) {
+    FactoryTelemetryFeed(Context context, Handler main, Listener listener, Dashboard dashboard) {
+        this.dashboard = dashboard;
         this.context = context.getApplicationContext();
         this.main = main;
         this.listener = listener;
@@ -119,25 +119,37 @@ final class FactoryTelemetryFeed {
 
     private final class Poll {
         private Reader reader;
+        private final LivePollPace pace = new LivePollPace();
+        private long requestedAt, deliveredAt;
 
         final Runnable timeout = new Runnable() {
-            @Override public void run() { report(Status.TIMED_OUT, null); }
+            @Override public void run() { report(Status.TIMED_OUT, null, -1); }
         };
 
         final Runnable request = new Runnable() {
             @Override public void run() {
+                if (poll != Poll.this) return;
+                boolean active = dashboard.active();
+                long now = SystemClock.elapsedRealtime();
+                long remaining = pace.dispatchDelay(active, now - deliveredAt);
+                if (remaining > 0) {
+                    main.postDelayed(this, remaining);
+                    return;
+                }
+                requestedAt = now;
                 main.postDelayed(timeout, TIMEOUT_MS);
                 try {
                     WORKER.execute(new Runnable() {
                         @Override public void run() { read(); }
                     });
                 } catch (RejectedExecutionException busy) {
-                    report(Status.BUSY, null);
+                    report(Status.BUSY, null, -1);
                 }
             }
         };
 
         private void read() {
+            long started = SystemClock.elapsedRealtime();
             Status status;
             Observation readings = null;
             try {
@@ -147,18 +159,24 @@ final class FactoryTelemetryFeed {
             } catch (Unavailable failure) {
                 status = failure.status;
             }
+            final long workMs = SystemClock.elapsedRealtime() - started;
             final Status readingStatus = status;
             final Observation reading = readings;
             main.post(new Runnable() {
-                @Override public void run() { report(readingStatus, reading); }
+                @Override public void run() { report(readingStatus, reading, workMs); }
             });
         }
 
-        private void report(Status status, Observation readings) {
+        private void report(Status status, Observation readings, long workMs) {
             if (poll != this) return;
             main.removeCallbacks(timeout);
             if (status == Status.LIVE || status == Status.WAITING) {
-                main.postDelayed(request, INTERVAL_MS);
+                // Include worker dispatch, all getters and UI queue time. Keep the original
+                // speed timestamp and the rest of its round together, including Park.
+                boolean speed = status == Status.LIVE && PerformanceTelemetry.isSpeedSample(readings.frame.get(Metric.SPEED));
+                boolean active = dashboard.active();
+                deliveredAt = SystemClock.elapsedRealtime();
+                main.postDelayed(request, pace.nextDelay(active, speed, workMs, deliveredAt - requestedAt));
             } else {
                 stop();
             }
@@ -175,9 +193,19 @@ final class FactoryTelemetryFeed {
         final long observedAt;
         final Frame frame;
         final FactoryGetter.Sample selector, park, battery;
+        final FactoryGetter.Status pedal, brake, steering;
 
         SelectorBatteryDetails(long observedAt, Frame frame, FactoryGetter.Sample selector, FactoryGetter.Sample park,
                                FactoryGetter.Sample battery) {
+            this(observedAt,frame,selector,park,battery,FactoryGetter.Status.NOT_SEEN,
+                    FactoryGetter.Status.NOT_SEEN,FactoryGetter.Status.NOT_SEEN);
+        }
+        SelectorBatteryDetails(long observedAt, Frame frame, FactoryGetter.Sample selector, FactoryGetter.Sample park,
+                               FactoryGetter.Sample battery, FactoryGetter.Status pedal, FactoryGetter.Status brake,
+                               FactoryGetter.Status steering) {
+            this.pedal = pedal;
+            this.brake = brake;
+            this.steering = steering;
             this.observedAt = observedAt;
             this.frame = frame;
             this.selector = selector;
@@ -335,17 +363,22 @@ final class FactoryTelemetryFeed {
             long observedAt = SystemClock.elapsedRealtime();
             EnumMap<FactoryChannel, Float> data = new EnumMap<>(FactoryChannel.class);
             FactoryGetter.Sample selector = NOT_CHECKED, battery = NOT_CHECKED;
+            FactoryGetter.Status pedal = FactoryGetter.Status.NOT_SEEN, brake = pedal, steering = pedal;
             for (Map.Entry<FactoryChannel, FactoryGetter> entry : extraGetters.entrySet()) {
                 FactoryChannel channel = entry.getKey();
                 FactoryGetter.Sample sample = entry.getValue().read(service, observedAt);
                 if (sample.status == FactoryGetter.Status.VALUE) data.put(channel, sample.raw);
                 if (channel == FactoryChannel.SELECTOR) selector = sample;
                 if (channel == FactoryChannel.BATTERY) battery = sample;
+                if (channel == FactoryChannel.PEDAL) pedal = sample.status;
+                if (channel == FactoryChannel.BRAKE) brake = sample.status;
+                if (channel == FactoryChannel.STEERING) steering = sample.status;
             }
             FactoryGetter.Sample verifiedPark = PerformanceTelemetry.canConfirmPark(speed, FactoryChannel.SELECTOR.displayValue(selector.raw))
                     ? park.read(observedAt) : SKIPPED;
             Frame frame = PerformanceTelemetry.factoryReadings(speed, data, verifiedPark.raw);
-            SelectorBatteryDetails details = new SelectorBatteryDetails(observedAt, frame, selector, verifiedPark, battery);
+            SelectorBatteryDetails details = new SelectorBatteryDetails(observedAt, frame, selector, verifiedPark, battery,
+                    pedal, brake, steering);
             return new Observation(frame, observedAt, details);
         }
 

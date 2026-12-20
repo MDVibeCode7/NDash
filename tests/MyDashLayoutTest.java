@@ -8,6 +8,7 @@ import one.ndash.MyDashLayout.Slot;
 /** Host-side checks for the same lattice and serialization used by the native canvas. */
 public final class MyDashLayoutTest {
     public static void main(String[] args) {
+        faceLibrary();
         emptyLayout();
         addFindsFirstOpenSpace();
         gridRejectsCollisionsAndBoundsViolations();
@@ -26,6 +27,36 @@ public final class MyDashLayoutTest {
         responsiveProjectionPreservesSlotsAndSharedEdges();
         dragSnapsByLogicalCellAtEitherSize();
         System.out.println("PASS: MyDashLayoutTest");
+    }
+
+    private static void faceLibrary() {
+        String[] ids = {"DIGITAL", "RETRO", "MOTORSPORT", "SWEEP", "SEGMENTS", "STEERING_ROAD",
+                "LED", "CHEVRONS", "RULER", "DOTS", "WEDGE", "TWIN",
+                "HALO", "NEEDLE", "TURBINE", "TOWER", "HEX", "POD"};
+        Face[] choices = Face.values();
+        require(choices.length >= ids.length, "missing expanded My Dash gauge library");
+        java.util.Set<String> labels = new java.util.HashSet<>();
+        for (int i = 0; i < ids.length; i++) {
+            Face face = choices[i];
+            require(face.name().equals(ids[i]) && labels.add(face.label), "stable order and distinct name: " + ids[i]);
+            if (i < 6) continue;
+            int rows = i < 12 ? 1 : 2;
+            slot(MyDashLayout.EMPTY.findSpace(face), 0, 0, 2, rows);
+            for (Gauge gauge : Gauge.values()) {
+                if (gauge == Gauge.BRAKE) continue; // Covered by rawBrakeCannotUseUnverifiedScales.
+                String wire = "v1;" + gauge + "," + face + ",0,0,2," + rows;
+                MyDashLayout draft = MyDashLayout.EMPTY.add(gauge, face);
+                require(draft != null && wire.equals(draft.encode()), wire);
+                require(wire.equals(MyDashLayout.parse(wire).encode()), "restore " + wire);
+                require((twoTiles().edit(0, gauge, face) != null) == (rows == 1), "short edit " + wire);
+                if (rows == 2) require(draft.resize(0, 2, 1) == null, "no squashed dial " + wire);
+                String code = LookCode.encode(DashboardTheme.CARBON, null, new DashboardLayout(), wire);
+                LookCode.Look look = LookCode.decode(code, value -> MyDashLayout.parse(value) != null);
+                require(look != null && wire.equals(look.canvas), "look code round trip: " + wire);
+                DashPreset preset = DashPreset.read(DashPreset.Kind.CANVAS, DashPreset.fromCanvas(draft).bytes());
+                require(preset != null && wire.equals(preset.canvas.encode()), "USB preset round trip: " + wire);
+            }
+        }
     }
 
     private static void emptyLayout() {

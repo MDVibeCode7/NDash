@@ -38,6 +38,7 @@ final class MyDashView extends ViewGroup {
     private final DashboardUnits units;
     private final TextView empty;
     private final int gutter, signalInk;
+    private final GaugeArt art;
     private final Paint overlay = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect bounds = new Rect();
     private MyDashLayout layout;
@@ -56,6 +57,7 @@ final class MyDashView extends ViewGroup {
         gutter = style.dp(3);
         signalInk = DashboardPalette.hasSignalContrast(style.theme.accent, style.theme.panel)
                 ? style.theme.accent : style.theme.text;
+        art = new GaugeArt(style, signalInk);
         setWillNotDraw(false);
         empty = style.label("No gauges yet. Add gauges in My Dash while parked.", 16, style.theme.dim);
         empty.setGravity(Gravity.CENTER);
@@ -64,9 +66,12 @@ final class MyDashView extends ViewGroup {
         setDraft(layout == null ? MyDashLayout.EMPTY : layout, -1);
     }
 
-    void show(Frame snapshot) {
+    void show(Frame snapshot, TemperatureSamples temperatures, long now) {
         frame = snapshot == null ? PerformanceTelemetry.vehicleUnavailable() : snapshot;
-        for (int i = 1; i < getChildCount(); i++) ((GaugeTile) getChildAt(i)).show(frame);
+        for (int i = 1; i < getChildCount(); i++) {
+            GaugeTile child = (GaugeTile) getChildAt(i);
+            child.show(frame, temperatures.forMetric(child.meter.metric), now);
+        }
     }
 
     /** Local illustration convention: +1 positive right, -1 positive left, 0 unset. */
@@ -81,6 +86,18 @@ final class MyDashView extends ViewGroup {
                 child.invalidate();
             }
         }
+    }
+
+    View faceIcon(Face face) {
+        return new View(getContext()) {
+            @Override protected void onDraw(Canvas c) {
+                float w = Math.min(style.dp(96), getWidth());
+                int save = c.save();
+                c.translate((getWidth() - w) * .5f, 0);
+                art.icon(c, face, w, getHeight());
+                c.restoreToCount(save);
+            }
+        };
     }
 
     void showHoldHint() {
@@ -115,7 +132,7 @@ final class MyDashView extends ViewGroup {
                 child.setOnClickListener(v -> edit.select(index));
                 child.setOnTouchListener((v, e) -> edit.touch(index, v, e));
             }
-            child.show(frame);
+            child.show(frame, null, 0);
             if (edit != null) child.describe();
         }
         setSelection(selection);
@@ -218,23 +235,29 @@ final class MyDashView extends ViewGroup {
         private Tile tile;
         private Unit unit;
         private float raw = Float.NaN;
+        private boolean held;
+        private String title;
         private String number = PerformanceTelemetry.UNAVAILABLE, suffix = "", reading = number;
 
         GaugeTile(Tile tile) {
             super(MyDashView.this.getContext());
             this.tile = tile;
             meter = Meter.forGauge(tile.gauge);
+            title = tile.gauge.label;
             roadShape = tile.face == Face.STEERING_ROAD ? new Path() : null;
             setBackground(style.box(style.theme.panel, style.theme.border));
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             ink.setTextAlign(Paint.Align.CENTER);
         }
 
-        void show(Frame frame) {
-            float sample = frame.get(meter.metric);
+        void show(Frame frame, TemperatureSamples.Reading temperature, long now) {
+            boolean lastKnown = temperature != null && temperature.state(now) == SignalHealth.State.HELD;
+            float sample = lastKnown ? temperature.display(now) : frame.get(meter.metric);
             if (Float.isInfinite(sample)) sample = Float.NaN;
             Unit chosen = units.get(meter.metric);
-            if (chosen == unit && Float.compare(raw, sample) == 0) return;
+            if (chosen == unit && Float.compare(raw, sample) == 0 && held == lastKnown) return;
+            held = lastKnown;
+            title = held ? tile.gauge.label + " · LAST" : tile.gauge.label;
             raw = sample;
             unit = chosen;
             number = unit.display(raw);
@@ -247,6 +270,7 @@ final class MyDashView extends ViewGroup {
 
         void describe() {
             String value = Float.isNaN(raw) ? "unavailable" : reading;
+            if (held) value += ". Last known";
             Slot slot = tile.slot;
             String location = edit == null ? "" : ". Row " + (slot.y + 1) + ", column " + (slot.x + 1);
             String qualifier = tile.gauge.qualifier.isEmpty() ? "" : ". " + tile.gauge.qualifier;
@@ -277,7 +301,7 @@ final class MyDashView extends ViewGroup {
             }
             boolean qualified = !tile.gauge.qualifier.isEmpty();
             float header = qualified ? Math.min(style.dp(39), h * .43f) : Math.min(style.dp(31), h * .34f);
-            text(canvas, tile.gauge.label, cx, header * (qualified ? .31f : .55f), w - 2 * pad,
+            text(canvas, title, cx, header * (qualified ? .31f : .55f), w - 2 * pad,
                     Math.min(sp(17), header * (qualified ? .54f : .64f)), DashStyle.TITLE, style.theme.dim);
             if (qualified) {
                 text(canvas, tile.gauge.qualifier, cx, header * .76f, w - 2 * pad,
@@ -285,7 +309,13 @@ final class MyDashView extends ViewGroup {
             }
             if (tile.face == Face.RETRO) drawDial(canvas, cx, header, w, h, pad);
             else if (tile.face == Face.SWEEP) drawSweep(canvas, cx, header, w, h, pad);
-            else {
+            else if (tile.face != Face.DIGITAL && tile.face != Face.MOTORSPORT && tile.face != Face.SEGMENTS) {
+                int save = canvas.save();
+                canvas.translate(pad, header);
+                art.draw(canvas, tile.face, w - 2 * pad, h - header - style.dp(5),
+                        meter.fraction(raw), meter.signed, number, suffix, reading);
+                canvas.restoreToCount(save);
+            } else {
                 float bottom = h - style.dp(4);
                 if (tile.face == Face.MOTORSPORT || tile.face == Face.SEGMENTS) {
                     float rail = Math.min(style.dp(10), h * .15f);

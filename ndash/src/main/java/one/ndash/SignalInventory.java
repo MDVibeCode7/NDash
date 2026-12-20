@@ -7,14 +7,16 @@ import java.util.regex.Pattern;
 
 /** One opt-in pass over known factory API declarations. Never bind, subscribe or call a candidate. */
 final class SignalInventory {
+    static final String HSCAN_INTERFACE = "com.hkmc.telematics.hscan.tm_interface.ITM_HSCANService";
+    static final String BCM_INTERFACE = "com.hkmc.bcm.IBCMService";
     private static final String[][] SURFACES = {
-        {"HSCAN", "com.hkmc.telematics.hscan.tm_interface.ITM_HSCANService"},
+        {"HSCAN", HSCAN_INTERFACE},
         {"NModeListener", "com.hkmc.micom.NModeListener"},
         {"NModeManager", "com.hkmc.micom.NModeManager"},
         {"VehicleInfo", "com.hkmc.VehicleInfoManager"},
         {"System", "com.hkmc.micom.ISystemService"},
         {"Cluster", "com.hkmc.cluster.IClusterService"},
-        {"BCM", "com.hkmc.bcm.IBCMService"},
+        {"BCM", BCM_INTERFACE},
         {"BCMListener", "com.hkmc.bcm.IBCMListener"}
     };
     private static final String READ = "^(?:get|is|has|on|read)";
@@ -45,10 +47,18 @@ final class SignalInventory {
             + "turbo|lambda|airfuel|afr|intake|ltft|stft|inletair|airtemp|(?:get|on)iat(?:$|[12]|temp|val|changed|sensor)|pressure|prsr|torque|rpm|engine|oiltemp|coolant|throttle|clutch|gear|dct|tcu|tcm|"
             + "attemp|transmission|shift|drivemode|warning|cluster|steer|sasangle|tpms|tire|tyre|wheel|brake|pedal|pdl|battery|batsoc|volt");
 
-    static String collect(ClassLoader loader) {
+    static boolean omit(String key) { return OMIT.matcher(key).find(); }
+
+    static boolean knownApi(String name) {
+        for (String[] api : SURFACES) if (api[0].equals(name)) return true;
+        return false;
+    }
+
+    static String collect(ClassLoader loader) { return collect(loader, null); }
+    static String collect(ClassLoader loader, VehicleDiscovery discovery) {
         StringBuilder out = new StringBuilder();
         for (String[] api : SURFACES) out.append("api.").append(api[0]).append('=')
-                .append(inspect(loader, api[1], null, api[0])).append('\n');
+                .append(inspect(loader, api[1], null, api[0], discovery)).append('\n');
         return out.toString();
     }
 
@@ -57,7 +67,20 @@ final class SignalInventory {
         {"HSCAN", "getFuelLevel", "getFuelDispLvl"},
         {"HSCAN", "getCurrentFuelEconomy", "get10sFuelEconomy", "getAvgFuel"},
         {"HSCAN", "getEngineRunningTime"}, {"HSCAN", "getEngineOilStatus"},
-        {"BCM", "getBatSoc_M", "getBatSocSegment"}
+        {"BCM", "getBatSoc_M", "getBatSocSegment"},
+        // V4: signatures only, still using the original eight optional interfaces.
+        {"HSCAN", "getGearPosition", "getGearType", "getEngineType", "getEngineChr", "getEngineSpeed", "getRPM",
+                "getBoostPressure", "getOilTemperature", "getCoolantTemperature", "getFuelConsumption", "getFuelRate"},
+        {"HSCAN", "getTpmsPress", "getTpmsTemp", "getTpmsType", "getTpmsWP", "getFrontLeftTirePressureStatus",
+                "getFrontRightTirePressureStatus", "getRearLeftTirePressureStatus", "getRearRightTirePressureStatus"},
+        {"BCM", "getGearStatusInfo", "getDriveMode", "getEngineStatus", "getClutchStatus", "getIgnitionStatus"},
+        {"BCMListener", "onGearStatusInfoChanged", "onDriveModeChanged", "onEngineStatusChanged", "onFuelWarnStatusChanged"},
+        {"System", "getGearPStatus", "getTcuType", "getTcuTypeStatus", "getFuelType", "getIndividualDriveMode", "getAdditionalDriveModeStatus"},
+        {"NModeManager", "getIndividualDriveMode"},
+        {"NModeListener", "onNAddInfoReceived", "onGForceDataReceived", "onOilCoolantTemperature",
+                "onPowerTorqueTurboBoostReceived", "onIndividualDriveModeChanged", "onNewMyDriveModeReceived"},
+        {"Cluster", "getGearPosition", "getGearStatus", "getDriveMode", "getFuelLevel", "getFuelEconomy", "getEngineSpeed"},
+        {"VehicleInfo", "getTransmissionType", "getGearType", "getEngineType", "getFuelType"}
     };
     private static String declaration(Method m) {
         int args = m.getParameterTypes().length;
@@ -116,6 +139,9 @@ final class SignalInventory {
     }
 
     static String inspect(ClassLoader loader, String name, EngineNames engine, String api) {
+        return inspect(loader, name, engine, api, null);
+    }
+    static String inspect(ClassLoader loader, String name, EngineNames engine, String api, VehicleDiscovery discovery) {
         try {
             Method[] methods = Class.forName(name, false, loader).getMethods();
             if (engine != null) engine.visible++;
@@ -125,7 +151,7 @@ final class SignalInventory {
                 String candidate = method.getName();
                 if (!NAME.matcher(candidate).matches()) continue;
                 String key = candidate.replace("_", "").toLowerCase(Locale.ROOT);
-                if (OMIT.matcher(key).find()) continue;
+                if (VehicleDiscovery.excluded(method,key)) continue;
                 for (int row = 0; row < EXTRA.length; row++) {
                     if (!EXTRA[row][0].equals(api)) continue;
                     for (int j = 1; j < EXTRA[row].length; j++) {
@@ -141,11 +167,12 @@ final class SignalInventory {
                 else if (LTFT.matcher(key).matches() || STFT.matcher(key).matches() || IAT.matcher(key).matches()
                         || (!SPECIFIC_ONLY.matcher(key).find() && SIGNAL.matcher(key).find())) signals.add(candidate);
             }
+            if (discovery != null) discovery.inspect(api, methods);
             return "checked:" + methods.length + ";fault_names:" + list(faults) + ";signal_names:" + list(signals)
                     + ";obd_names:" + list(obd) + (shapes.isEmpty() ? "" : ";declarations:" + list(shapes));
-        } catch (ClassNotFoundException missing) { return "not_visible"; }
-        catch (SecurityException denied) { return "metadata_denied"; }
-        catch (RuntimeException | LinkageError broken) { return "metadata_unresolved"; }
+        } catch (ClassNotFoundException missing) { if (discovery != null) discovery.unavailable(api, "not_visible"); return "not_visible"; }
+        catch (SecurityException denied) { if (discovery != null) discovery.unavailable(api, "metadata_denied"); return "metadata_denied"; }
+        catch (RuntimeException | LinkageError broken) { if (discovery != null) discovery.unavailable(api, "metadata_unresolved"); return "metadata_unresolved"; }
     }
 
     private static String list(TreeSet<String> names) {

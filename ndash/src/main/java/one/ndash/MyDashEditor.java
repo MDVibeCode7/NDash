@@ -3,15 +3,16 @@ package one.ndash;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.view.ContextThemeWrapper;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 
 import one.ndash.MyDashLayout.Face;
 import one.ndash.MyDashLayout.Gauge;
@@ -230,22 +231,76 @@ final class MyDashEditor extends LinearLayout {
     private void chooseFace(MyDashLayout before, int index, Gauge gauge) {
         boolean adding = index < 0;
         Slot slot = adding ? null : before.tileAt(index).slot;
-        ArrayList<Face> available = new ArrayList<>(FACES.length);
-        ArrayList<String> names = new ArrayList<>(FACES.length);
-        for (Face face : FACES) {
-            if (!face.supports(gauge)) continue;
-            boolean fits = adding ? before.findSpace(face) != null : face.acceptsSpan(slot.width, slot.height);
-            available.add(face);
-            names.add(fits ? face.label : face.label + " (needs " + minimumSize(face) + ")");
+        dismiss();
+        int theme = style.lightChrome() ? android.R.style.Theme_Holo_Light_Dialog : android.R.style.Theme_Holo_Dialog;
+        LinearLayout panel = style.column();
+        panel.setBackgroundColor(style.theme.background);
+        int pad = style.dp(10);
+        panel.setPadding(pad, 0, pad, pad);
+        AlertDialog picker = new AlertDialog.Builder(new ContextThemeWrapper(getContext(), theme))
+                .setView(panel).create();
+        LinearLayout heading = style.row();
+        style.share(heading, style.title(gauge.label + "  ·  Style previews", 18), 1, 0, -2);
+        style.beside(heading, style.button("Cancel", v -> { if (menu == picker) closeMenu(); }), 6);
+        style.below(panel, heading, 4, -2);
+        ScrollView scroll = new ScrollView(getContext());
+        LinearLayout grid = style.column();
+        scroll.setScrollBarStyle(SCROLLBARS_OUTSIDE_INSET);
+        scroll.addView(grid);
+        style.below(panel, scroll, 0, -2);
+        int width = getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int columns = Math.max(2, Math.min(5, width / style.dp(178)));
+        for (int rows = 1; rows <= 2; rows++) {
+            LinearLayout row = null;
+            for (Face face : FACES) {
+                if (!face.supports(gauge) || face.minRows != rows) continue;
+                if (row == null) {
+                    String section = rows == 1 ? "COMPACT   /   1 ROW" : "LARGE   /   2 ROWS";
+                    style.below(grid, style.label(section, 13, style.theme.dim), 8, -2);
+                }
+                if (row == null || row.getChildCount() == columns) {
+                    row = style.row();
+                    row.setWeightSum(columns);
+                    style.below(grid, row, 5, -2);
+                }
+                boolean fits = adding ? before.findSpace(face) != null : face.acceptsSpan(slot.width, slot.height);
+                boolean current = !adding && before.tileAt(index).face == face;
+                View card = styleCard(face, fits, current, v -> {
+                    if (menu != picker || draft != before || !fits) return;
+                    closeMenu();
+                    if (!parked()) return;
+                    MyDashLayout next = adding ? before.add(gauge, face) : before.edit(index, gauge, face);
+                    change(next, adding ? before.size() : index, DRAFT, "This style needs " + minimumSize(face) + ".");
+                });
+                style.share(row, card, 1, row.getChildCount() == 0 ? 0 : 5, -2);
+            }
         }
-        choices(gauge.label + " Style", names.toArray(new String[0]), i -> {
-            if (draft != before) return;
-            Face face = available.get(i);
-            MyDashLayout next = adding ? draft.add(gauge, face) : draft.edit(index, gauge, face);
-            String rejection = adding ? "No room for " + face.label + ". It needs " + minimumSize(face) + "."
-                    : "Resize this gauge to at least " + minimumSize(face) + " before choosing " + face.label + ".";
-            change(next, adding ? draft.size() : index, DRAFT, rejection);
-        });
+        menu = picker;
+        picker.setOnDismissListener(dialog -> { if (menu == dialog) menu = null; });
+        picker.show();
+        picker.getWindow().setLayout(width, LayoutParams.WRAP_CONTENT);
+    }
+
+    private View styleCard(Face face, boolean fits, boolean current, OnClickListener pick) {
+        LinearLayout card = style.column();
+        style.action(card, pick);
+        card.setSelected(current);
+        card.setEnabled(fits);
+        card.setFocusable(fits);
+        card.setPadding(style.dp(4), style.dp(3), style.dp(4), style.dp(3));
+        View icon = canvas.faceIcon(face);
+        if (!fits) icon.setAlpha(.40f);
+        style.below(card, icon, 0, 34);
+        TextView label = style.title(face.label, 15);
+        label.setGravity(Gravity.CENTER);
+        style.below(card, label, 2, -2);
+        String size = face.minColumns + " × " + face.minRows;
+        String note = !fits ? "Needs " + size : current ? "Selected" : size;
+        TextView hint = style.label(note, 13, style.theme.dim);
+        hint.setGravity(Gravity.CENTER);
+        style.below(card, hint, 1, -2);
+        card.setContentDescription(face.label + (fits ? ", " : ", needs ") + minimumSize(face));
+        return card;
     }
 
     private static String minimumSize(Face face) {

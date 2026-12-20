@@ -8,7 +8,11 @@
 
 [Release downloads](https://github.com/MDVibeCode7/NDash/releases) · [Compatibility](COMPATIBILITY.md) · [Inspect the source](#inspect-the-source) · [Report a bug](https://github.com/MDVibeCode7/NDash/issues/new?template=bug-report.yml) · [What's new](CHANGELOG.md)
 
-**NDash 0.4.1** brings My Dash, Garage, Shift Lab and Advanced Logger V3 to the regular `one.ndash` app. [Download the USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.1/one.ndash-0.4.1-nemesis-usb.zip) · [Read the update instructions](#install-with-nemesis).
+**[NDash 0.4.6 · build 40](https://github.com/MDVibeCode7/NDash/releases/tag/v0.4.6)** checks speed, steering, pedal and brake inputs more often when your radio responds quickly. On a busy radio it automatically returns to the regular pace. RPM and boost depend on the factory update rate.
+
+Choose from 18 My Dash styles. Preview each style before you save it. [Advanced Logs V7](FIELD-LOG-GUIDE.md) combines troubleshooting in one opt-in report, and [temperature recovery](FEED-RECOVERY.md) keeps recent values visible as **LAST** while reconnecting.
+
+[Download the NEMESIS USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.6/one.ndash-0.4.6-nemesis-usb.zip) · [Install instructions](#install-with-nemesis) · [Checksums](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.6/NDash-0.4.6.sha256)
 
 **Updating?** Export important drives, runs and reports first. NEMESIS Manager can remove app data. NDash Settings is optional and cannot back up an earlier version retroactively.
 
@@ -29,10 +33,13 @@ Swipe left or right on a dashboard. By default, the top bar pairs the drive-mode
 
 ![NDash 0.4.1 Settings on the wide test emulator](docs/screenshots/settings-041.png)
 
-- **Customization → My Dash:** enable the page. While safely parked, hold a gauge or empty space for three seconds to edit. Save to keep the changes. Hiding the page doesn't delete your layout.
+- **Customization → My Dash:** enable the page. While safely parked, hold a gauge or empty space for three seconds to edit. Choose **+ Add Gauge** or **Edit Gauge**, select a reading and tap a style preview. Scroll for the large faces. A dimmed preview tells you the minimum free space needed. Use **Save My Dash** to keep the changes. Hiding the page doesn't delete your layout.
+  - **Compact (one row minimum):** Digital tile, Motorsport bar, Segment strip, LED digits, Rally chevrons, HUD ruler, Dot matrix, Rising wedge, Twin stacks.
+  - **Large (two rows minimum):** Retro round, Arc sweep, Halo ring, Club needle, Turbine dial, Vertical column, Hex frame, Side pod. Steering road is only for steering and needs three columns. Brake stays digital-only because its scale is unknown.
+  - The previews illustrate the styles, not vehicle readings. The existing styles and saved layouts still work. A preset containing new styles needs 0.4.5 build 39 or newer.
 - **Garage:** save profiles, assign them to dashboards or use **Share a Look**. A `.ndashlook` shares appearance and layout; a `.ndashdash` shares the gauge canvas only. Preview the file before applying it. These are presets, not installers.
 - **RPM & Shift:** adjust the redline separately from the Shift Lab cue. Simulated preview requires Park. The optional, silent **Cold oil reminder** uses fresh oil readings below 60 °C, not held data.
-- **Logs:** start or stop an ordinary recording, browse saved drives or open Run history. **Passenger view**, also under **Diagnostics**, offers quick settings and live readings without starting private logging. Drivers should park before using the controls.
+- **Logs:** start **Advanced Logs V7** when troubleshooting. Personal drive recording, saved drives and Run history are in the same section. **Passenger view**, also under **Diagnostics**, offers quick settings and live readings without starting private logging. Drivers should park before using the controls.
 - **Diagnostics:** check signal health and use the opt-in [volunteer guide](FIELD-LOG-GUIDE.md) if a reading is missing or wrong. A normal drive does not start a compatibility report.
 - **General:** check radio backup, app version and credits. A separate, optional brief full-screen effect is off by default.
 
@@ -44,23 +51,21 @@ While parked, tap or drag to inspect an actual sample and its millisecond timest
 
 ### Octane Learning monitor
 
-The regular app includes the opt-in recorder under **Settings → RPM & Shift → Octane Learning monitor**. While safely parked, set **Refuel context** and the optional drive mode and factory/tuned notes, then tap **Start test capture** and confirm. NDash needs fresh stopped speed and independent factory Park in the same existing poll, both before the prompt and when you confirm. If your head unit cannot confirm both, the test won't start.
-
-Use **Normal** mode and ordinary, legal driving for a repeatable baseline. Leave NDash open and don't use its screen while moving. No pulls or target RPM, gear, or speed. Note the fuel AKI and amount separately, along with any RPM or gear you happened to observe. Park again and reopen the log for **Stop capture → Review report → Save to USB**. See the [collection steps](COMPATIBILITY.md#collect-an-octane-baseline) for the report fields and USB requirements.
+The monitor is read-only. For a baseline report, use **Settings → Logs → Advanced Logs V7** or the shortcut in the monitor. Pick optional refuel, mode and factory/tuned notes if useful. These are your notes, not sensor data. Drive normally; no pulls or special shift sequence. See the [baseline steps](COMPATIBILITY.md#collect-an-octane-baseline).
 
 **Settings → RPM & Shift → Octane Learning monitor** shows cached speed, RPM, estimated boost and raw pedal separately from the ECU learning status. The optional Street tile still shows **— / Source unverified** and opens the monitor. Add it with **Settings → Customization → Gauges & Layout → Octane Learning (preview)**, or choose **Empty** or **Reset layout** to remove it. The stock reference lists learned knock factor, requested boost, and timing/knock correction as unavailable. The monitor does not infer ECU state or fuel grade; it does not start or reset learning.
 
-### Volunteer drive reports
+### Advanced Logs V7
 
-If you're troubleshooting a gauge, start with **Settings → Diagnostics → Signal check**. When needed, **Advanced logger** adds a private capture of up to ten minutes. It includes firmware, optional notes, available readings, movement of byte positions in gear messages, estimated boost checks and selected public interface declarations. A message change is not necessarily a shift. It does not query ECUs, read fault codes, upload reports or collect GPS or VIN. See [what the report can show](FIELD-LOG-GUIDE.md).
+While safely parked, open **Settings → Logs → Advanced Logs V7**. Start once; gear and paddle evidence, available drive and engine readings, thermal/feed gaps and reconnects, product/firmware/Android information, public declarations and any chosen baseline notes go into the same report. No separate Gear, 6MT or Octane recording is needed. Unknown layouts contribute callback sizes and timing, not decoded gear fields. No ECU scan, VIN, GPS, system log collection or upload.
 
-**Settings → Diagnostics → Gear & volunteer report** shows whether factory gear data is arriving; a callback is not a decoded gear number. To help document another build, start a capture while parked and leave NDash visible during your normal drive. The report collects available gear inputs, speed, and RPM for up to 20 minutes. After parking, review it and choose **Save to USB** with a storage-only stick. A report stored privately can be reopened after a restart. Nothing is uploaded. See the [collection steps and privacy limits](COMPATIBILITY.md#send-a-useful-compatibility-report).
+**I accept · Start** starts a private recording, not an upload. The checks work by interface, not by assuming a particular Hyundai, Kia or Genesis model. A fuel rail pressure name is a lead, not an OBD measurement.
+
+After parking again, stop or reopen the completed private report. During review you can choose specific saved drives and runs to include. **Save to USB** produces a single `NDash-advanced-v7-*.txt`. Older reports still open and export in their original formats. Personal archives can still be viewed and exported separately as CSV. See the [volunteer guide](FIELD-LOG-GUIDE.md).
 
 Street and Track recognize DCT automatically from a compatible factory packet. No switch, market filter or shift sequence is required. A new session can start directly in Drive. A missing, expired or conflicting reading stays blank until fresh data arrives. The readout never authorizes Park. **DCT target** (M1–M8) is the commanded target, not measured engagement. The factory cluster is the reference.
 
-Ordinary dashboard use and drive logs do not save this readout. **Advanced Logger V3** samples the displayed Street or Track selector and target for a private report only with your explicit consent.
-
-Clutch-pedal owners can choose **Manual (6MT) → Start 6MT test** instead. Start while parked with fresh stopped speed. The five-minute test puts callback lengths and available speed/RPM on one elapsed timeline, with independent sample ages. Only two eligible U.S. firmware profiles can capture the raw B4 candidate byte. A dashboard timer helps a passenger note actual gear changes; the report summary tells you whether B4 appeared and varied before you save to USB. No displayed manual gear, full packets, location, or upload. See the [6MT field instructions](COMPATIBILITY.md#clutch-pedal-six-speed-6mt).
+For a clutch-pedal car, choose **Transmission → 6MT (clutch pedal)** before starting. This uses the established fresh stopped-speed check, not automatic gear detection. Only the [two eligible firmware profiles](COMPATIBILITY.md#clutch-pedal-six-speed-6mt) can report raw B4, for the first five minutes. It is not an engaged gear or a new dashboard feature.
 
 ### Drag timing
 
@@ -80,7 +85,7 @@ Under **Settings → Customization → Themes & Colors → Custom Look**, choose
 
 **Settings → RPM & Shift → RPM redline** moves the red band on Street and Track without changing the 8,000 RPM display scale. It defaults to **6,700 RPM**; choose **5,000–7,800 RPM** in 100 RPM steps (including **7,200 RPM**), then select **Save redline**. Custom Look keeps the boundary visible even if the accent matches the red fill. This is a display preference, not a reading or adjustment of the ECU's rev limiter. Set the separate shift cue in **RPM & Shift**.
 
-The theme examples below show NDash 0.3.0 with sample data. The current 0.4.1 top bar and Settings are pictured above. They are not road or track measurements.
+The theme examples below show NDash 0.3.0 with sample data. The 0.4.1 top bar and Settings are pictured above. They are not road or track measurements.
 
 | N Carbon | N Original |
 | --- | --- |
@@ -96,7 +101,7 @@ The theme examples below show NDash 0.3.0 with sample data. The current 0.4.1 to
 
 Earlier builds were tested on a **2025 Hyundai Elantra N (Canada)** with **Standard Gen5W**, firmware `CN7NPE.CAN.S5W_M.V015.012.260507`. See [compatibility notes](COMPATIBILITY.md) for community reports and which readings have actually been checked.
 
-NEMESIS uses `os=any` and `models=any` for this installer. That removes two installer filters; it does not verify every vehicle or broaden the app's firmware-specific decoding. The reference owner compared M1–M8 with the cluster in 0.3.5. This release still needs a parked install and physical USB check on a supported radio; synthetic readings are not a vehicle validation.
+NEMESIS uses `os=any` and `models=any` for this installer. That removes two installer filters; it does not verify every vehicle or broaden the app's firmware-specific decoding. The reference owner compared M1–M8 with the cluster in 0.3.5. An owner reported build 39 working on a Canadian Elantra N. That does not verify every reading or guarantee that an update will preserve app data.
 
 ## Install with NEMESIS
 
@@ -105,20 +110,20 @@ NEMESIS uses `os=any` and `models=any` for this installer. That removes two inst
 3. Extract the signed USB installer for the version you are testing to the USB root. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
 4. Insert the USB and confirm the NDash install in NEMESIS Manager. Launch **NDash** from Android Apps or My Packages. Remove it through My Packages if you no longer need it.
 
-Choose the matching files from [v0.4.1](https://github.com/MDVibeCode7/NDash/releases/tag/v0.4.1). Do not mix installers on one stick.
+Use the [signed release files](https://github.com/MDVibeCode7/NDash/releases/tag/v0.4.6). The unsigned local build is for verification, not installation. Do not mix installers on one stick.
 
-| 0.4.1 file | Use |
+| 0.4.6 file | Use |
 | --- | --- |
-| `one.ndash-0.4.1-nemesis-usb.zip` | Manual installation through NEMESIS using a USB drive. |
-| `one.ndash-0.4.1-nemesis-package.zip` | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
-| `NDash-0.4.1.apk` | For an existing supported APK installation path. Not needed if you used the USB installer. |
-| `NDash-0.4.1.sha256` | Verify the downloads before installing. |
+| `one.ndash-0.4.6-nemesis-usb.zip` | Manual installation through NEMESIS using a USB drive. |
+| `one.ndash-0.4.6-nemesis-package.zip` | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
+| `NDash-0.4.6.apk` | For an existing supported APK installation path. Not needed if you used the USB installer. |
+| `NDash-0.4.6.sha256` | Verify the downloads before installing. |
 
-Android build **34** uses the regular app identity and signing certificate. NEMESIS 1.17 or newer is required for [descriptor 1.2](https://github.com/xwtk/hmg_nemesis/wiki/Packages#2-nemesisdata--nemesis). Stop if an update is refused. Do not force it.
+Android build **40** uses the regular app identity. An in-place APK update requires the existing NDash release certificate. NEMESIS 1.17 or newer is required for [descriptor 1.2](https://github.com/xwtk/hmg_nemesis/wiki/Packages#2-nemesisdata--nemesis). Stop if an update is refused. Do not force it.
 
 ### Optional settings backup
 
-**NDash Settings 1.0.0** (`one.ndash.settings`) is an independent local helper. It is not part of the main installer. To use it, install `one.ndash.settings-1.0.0-nemesis-usb.zip` separately on a clean USB root, open the helper, then open NDash 0.4.1. Look under **Settings → General → Radio backup** for **Saved on this radio** before a later update. Keep the helper installed. A clean NDash reinstall can restore the saved preferences. If the app reports a conflict, **Use current settings instead** replaces the backup with the current settings; only choose it if you want that replacement.
+**NDash Settings 1.0.0** (`one.ndash.settings`) is an independent local helper. It is not part of the main installer. To use it, install [`one.ndash.settings-1.0.0-nemesis-usb.zip`](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.6/one.ndash.settings-1.0.0-nemesis-usb.zip) separately on a clean USB root, open the helper, then open NDash 0.4.6. Look under **Settings → General → Radio backup** for **Saved on this radio** before a later update. Keep the helper installed. A clean NDash reinstall can restore the saved preferences. If the app reports a conflict, **Use current settings instead** replaces the backup with the current settings; only choose it if you want that replacement.
 
 The helper does not save drives, run history, private reports or live readings. Removing it deletes its copy. It cannot recover data from 0.4.0 or transfer another app's settings.
 

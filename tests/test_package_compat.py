@@ -25,9 +25,9 @@ def verify(raw):
     assert meta["os"] == "any", "Use NEMESIS's literal os=any"
     assert meta["models"] == "any", "Use NEMESIS's literal models=any"
     assert meta["id"] == APP and meta["type"] == "application" and meta["name"] == "NDash", "Expected regular NDash installer"
-    assert meta["package-version"] == "0.4.1", "Distinguish this update from its previous installable version"
-    assert meta["changelog"] == "My Dash, Garage, Shift Lab and advanced volunteer logging"
-    assert all(s in meta["detailed-desc"] for s in ("Shift Lab", "Garage", "My Dash", "Share a Look", "Advanced Logger V3"))
+    assert meta["package-version"] == "0.4.6", "Distinguish this update from its previous installable version"
+    assert meta["changelog"] == "Faster live gauge reads, adaptive pacing and V7 diagnostics"
+    assert all(s in meta["detailed-desc"] for s in ("Shift Lab", "Garage", "My Dash", "Share a Look", "Advanced Logs V7"))
     for key, limit in {"short-desc": 64, "changelog": 64, "detailed-desc": 256}.items():
         assert 0 < len(meta[key].encode("ascii")) <= limit, f"Invalid NEMESIS {key} length"
     assert meta["depends"] == "!one.ndash.striptrial", "Preserve the retired strip conflict check"

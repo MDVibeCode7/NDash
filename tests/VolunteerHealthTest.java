@@ -26,7 +26,7 @@ final class VolunteerHealthTest {
         field(s,"boost_rejected_range","1"); field(s,"boost_zero","1"); field(s,"boost_positive","1");
         field(s,"boost_max_interval_ms","10"); field(s,"power_b3_distinct","");
         require(AdvancedLog.summary(s).contains("Boost: 1 positive"),"review shows usable boost counts");
-        require(AdvancedLog.complete(s),"valid v3");
+        require(AdvancedLog.complete(s),"valid advanced report");
         g.discard(); a = AdvancedLogTest.start(g,"other",500);
         power(a,600500,p); g.stop(600501,GearFeedback.End.USER);
         field(g.text(),"power_callbacks","0"); field(g.text(),"boost_max_interval_ms","");
@@ -49,7 +49,17 @@ final class VolunteerHealthTest {
         for(int i=1;i<=6000;i++) {gear[2]++; a.gear(500+i*99,gear);}
         g.stop(600500,GearFeedback.End.USER); s=g.text();
         field(s,"gear41_changes","5999"); field(s,"gear41_trace_omitted","5871");
-        require(s.length()<8192 && AdvancedLog.complete(s),"bounded change metadata");
+        require(AdvancedLog.complete(s),"complete report after gear callback flood");
+        int traceStart = s.indexOf("\ngear41_change_trace=") + "\ngear41_change_trace=".length();
+        String trace = s.substring(traceStart, s.indexOf('\n', traceStart));
+        require(trace.split(";", -1).length == 128 && trace.length() <= 128 * 20, "bounded change metadata");
+        // A burst adds only the capped trace and aggregate counters relative to the same quiet capture.
+        g.discard(); a = AdvancedLogTest.start(g,"other",500);
+        a.gear(599,gear); g.stop(600500,GearFeedback.End.USER);
+        long detailRows = java.util.Arrays.stream(s.split("\n")).filter(line -> line.startsWith("gear_detail,")).count();
+        require(detailRows >= 500 && detailRows <= 600, "only bounded heartbeat rows for unchanged lengths");
+        require(s.replaceAll("(?m)^gear_detail,.*\\n", "").length() <= g.text().length() + 128 * 20 + 768,
+                "burst does not grow compatibility sections beyond the prior cap");
         g.discard(); a = AdvancedLogTest.start(g,"other",800);
         a.gear(801,gear); g.stop(810,GearFeedback.End.USER);
         field(g.text(),"gear41_changes",""); field(g.text(),"gear41_max_interval_ms","");
