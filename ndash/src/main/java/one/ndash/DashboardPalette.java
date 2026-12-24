@@ -53,6 +53,9 @@ final class DashboardPalette {
         return custom ? accent : DashboardTheme.RpmStripe.color(cell);
     }
 
+    // Unlike shared theme ink, a My Dash tile's text only sits on the solid custom panel.
+    int tileText(int requested) { return readable(requested, text, panel, panel); }
+
     static int preferredText(int background) {
         double y = luminance(background);
         return ratio(0, y) >= ratio(1, y) ? BLACK : WHITE;

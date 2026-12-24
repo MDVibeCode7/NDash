@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.ImageButton;
 
@@ -31,6 +32,85 @@ final class HeaderArtwork {
             canvas.drawPath(silhouette, ink);
             ink.setColor(0xffee3848);
             canvas.drawPath(slash, ink);
+            canvas.restore();
+        }
+    }
+
+    /** Mechanical parking brake: a ringed P with two brake shoes, not a selector letter. */
+    static final class ParkingBrake extends View {
+        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path symbol = new Path();
+        private long visibleUntil = -1;
+        private final Runnable checkExpiry = new Runnable() {
+            @Override public void run() {
+                long remaining = visibleUntil - SystemClock.elapsedRealtime();
+                if (remaining > 0) postDelayed(this, remaining);
+                else showUntil(-1);
+            }
+        };
+
+        ParkingBrake(Context context, DashStyle bar) {
+            super(context);
+            // Keep the warning red even if a custom header uses that exact color.
+            int red = 0xffff434b;
+            if (!DashboardPalette.hasSignalContrast(red, bar.theme.background)) {
+                setBackground(bar.box(0xff150d10, 0xff150d10));
+            }
+            setContentDescription("Parking brake applied");
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+            setVisibility(GONE);
+            ink.setStyle(Paint.Style.STROKE);
+            ink.setStrokeWidth(2.15f);
+            ink.setStrokeCap(Paint.Cap.ROUND);
+            ink.setStrokeJoin(Paint.Join.ROUND);
+            ink.setColor(red);
+            symbol.addCircle(0, 0, 9.6f, Path.Direction.CW);
+            symbol.moveTo(-10.5f, -8.5f);
+            symbol.cubicTo(-14.6f, -3.6f, -14.6f, 3.6f, -10.5f, 8.5f);
+            symbol.moveTo(10.5f, -8.5f);
+            symbol.cubicTo(14.6f, -3.6f, 14.6f, 3.6f, 10.5f, 8.5f);
+            symbol.moveTo(-2.3f, 4.8f);
+            symbol.lineTo(-2.3f, -4.8f);
+            symbol.lineTo(.6f, -4.8f);
+            symbol.cubicTo(4.6f, -4.8f, 4.6f, .7f, .6f, .7f);
+            symbol.lineTo(-2.3f, .7f);
+        }
+
+        void showUntil(long deadline) {
+            if (deadline == visibleUntil) return;
+            long now = SystemClock.elapsedRealtime();
+            if (deadline <= now || !isAttachedToWindow()) {
+                visibleUntil = -1;
+                removeCallbacks(checkExpiry);
+                setVisibility(GONE);
+                return;
+            }
+            // A renewal can reuse the one pending wakeup; it checks the latest deadline.
+            long previous = visibleUntil;
+            visibleUntil = deadline;
+            if (previous > now && deadline > previous) return;
+            if (previous >= 0) removeCallbacks(checkExpiry);
+            setVisibility(VISIBLE);
+            invalidate();
+            checkExpiry.run();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            showUntil(-1);
+            super.onDetachedFromWindow();
+        }
+
+        @Override public void draw(Canvas canvas) {
+            // A draw can beat a delayed timer. Gate the contrast backing as well as the ink.
+            if (SystemClock.elapsedRealtime() < visibleUntil) super.draw(canvas);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float scale = Math.min(getWidth() / 30f, getHeight() / 24f);
+            canvas.save();
+            canvas.translate(getWidth() * .5f, getHeight() * .5f);
+            canvas.scale(scale, scale);
+            canvas.drawPath(symbol, ink);
             canvas.restore();
         }
     }

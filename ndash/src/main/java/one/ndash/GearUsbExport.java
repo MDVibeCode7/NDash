@@ -103,7 +103,9 @@ final class GearUsbExport {
         guard.check();
         if (!GearReportStore.complete(report)) throw new Unavailable("The report is incomplete and was not exported.");
         byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
-        String prefix = AdvancedLog.isV7(report) ? "NDash-advanced-v7-" : AdvancedLog.isUnified(report) ? "NDash-advanced-v6-" : AdvancedLog.isReport(report) ? "NDash-advanced-"
+        String prefix = AdvancedLog.isV9(report) ? "NDash-advanced-v9-"
+                : AdvancedLog.isV8(report) ? "NDash-advanced-v8-"
+                : AdvancedLog.isV7(report) ? "NDash-advanced-v7-" : AdvancedLog.isUnified(report) ? "NDash-advanced-v6-" : AdvancedLog.isReport(report) ? "NDash-advanced-"
                 : OctaneEvidence.isReport(report) ? "NDash-octane-test-" : ManualGearCapture.isReport(report) ? "NDash-6MT-test-" : "NDash-gear-feedback-";
         return export(prefix, ".txt", out -> {
             guard.check();

@@ -15,19 +15,23 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.TextView;
 
+import one.ndash.MyDashLayout.Accent;
+import one.ndash.MyDashLayout.Digits;
 import one.ndash.MyDashLayout.Face;
 import one.ndash.MyDashLayout.Gauge;
 import one.ndash.MyDashLayout.Grid;
+import one.ndash.MyDashLayout.Mode;
 import one.ndash.MyDashLayout.Slot;
 import one.ndash.MyDashLayout.Tile;
 import one.ndash.PerformanceTelemetry.Frame;
 import one.ndash.PerformanceTelemetry.Metric;
-import one.ndash.PerformanceTelemetry.Unit;
 
 /** Native, read-only dashboard; the owning page supplies its already-cached telemetry snapshot. */
 final class MyDashView extends ViewGroup {
     private static final String ROAD_NOTE = "Illustration only";
     private static final String ROAD_SETUP = "Set steering direction in Settings";
+    private static final String ROAD_UNSET = ROAD_NOTE + "  ·  " + ROAD_SETUP;
+    private static final String ROAD_MISSING = ROAD_NOTE + "  ·  Angle unavailable";
 
     interface EditTouch {
         void select(int index);
@@ -35,15 +39,16 @@ final class MyDashView extends ViewGroup {
     }
 
     private final DashStyle style;
-    private final DashboardUnits units;
+    private final MyDashData local;
     private final TextView empty;
     private final int gutter, signalInk;
     private final GaugeArt art;
     private final Paint overlay = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect bounds = new Rect();
+    private final StringBuilder description = new StringBuilder(160);
     private MyDashLayout layout;
     private Grid grid = new Grid(0, 0);
-    private Frame frame = PerformanceTelemetry.vehicleUnavailable();
+    private MyDashData data;
     private int steeringGraphicDirection;
     private EditTouch edit;
     private int selected = -1;
@@ -53,7 +58,7 @@ final class MyDashView extends ViewGroup {
     MyDashView(Context context, DashStyle style, DashboardUnits units, MyDashLayout layout) {
         super(context);
         this.style = style;
-        this.units = units;
+        data = local = new MyDashData(units);
         gutter = style.dp(3);
         signalInk = DashboardPalette.hasSignalContrast(style.theme.accent, style.theme.panel)
                 ? style.theme.accent : style.theme.text;
@@ -67,11 +72,26 @@ final class MyDashView extends ViewGroup {
     }
 
     void show(Frame snapshot, TemperatureSamples temperatures, long now) {
-        frame = snapshot == null ? PerformanceTelemetry.vehicleUnavailable() : snapshot;
+        local.update(snapshot == null ? PerformanceTelemetry.vehicleUnavailable() : snapshot,
+                temperatures == null ? TemperatureSamples.EMPTY : temperatures, now,
+                ConfirmedDctSelector.Readout.UNAVAILABLE);
+        show(local);
+    }
+
+    /** All tiles share this UI-thread snapshot, including while editing the draft. */
+    void show(MyDashData data) {
+        boolean replaced = this.data != data;
+        this.data = data;
+        for (int i = 1; i < getChildCount(); i++) ((GaugeTile) getChildAt(i)).show(replaced);
+    }
+
+    // These faces paint their own digits. A title alone doesn't count, but any complete copy does.
+    boolean selectorVisible() {
         for (int i = 1; i < getChildCount(); i++) {
             GaugeTile child = (GaugeTile) getChildAt(i);
-            child.show(frame, temperatures.forMetric(child.meter.metric), now);
+            if (child.tile.gauge == Gauge.DCT && SelectorReadout.fullyVisible(child, bounds)) return true;
         }
+        return false;
     }
 
     /** Local illustration convention: +1 positive right, -1 positive left, 0 unset. */
@@ -132,8 +152,7 @@ final class MyDashView extends ViewGroup {
                 child.setOnClickListener(v -> edit.select(index));
                 child.setOnTouchListener((v, e) -> edit.touch(index, v, e));
             }
-            child.show(frame, null, 0);
-            if (edit != null) child.describe();
+            child.show(true);
         }
         setSelection(selection);
         requestLayout();
@@ -226,6 +245,16 @@ final class MyDashView extends ViewGroup {
         canvas.drawRect(bounds, overlay);
     }
 
+    private static float finite(float value) { return Float.isInfinite(value) ? Float.NaN : value; }
+
+    private static String withUnit(String number, String unit) {
+        return unit.isEmpty() ? number : number + " " + unit;
+    }
+
+    private static String spoken(String text) {
+        return PerformanceTelemetry.UNAVAILABLE.equals(text) ? "unavailable" : text;
+    }
+
     private final class GaugeTile extends View {
         private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint.FontMetrics font = new Paint.FontMetrics();
@@ -233,52 +262,136 @@ final class MyDashView extends ViewGroup {
         private final Path roadShape;
         private final Meter meter;
         private Tile tile;
-        private Unit unit;
-        private float raw = Float.NaN;
-        private boolean held;
-        private String title;
+        private Face face;
+        private MyDashArt design;
+        private boolean classic, held;
+        private float raw = Float.NaN, low = Float.NaN, high = Float.NaN;
+        private float lateral = Float.NaN, longitudinal = Float.NaN;
+        private long revision;
+        private String title, name, unit, summary = "", lowText = "", highText = "";
+        private String lowCaption = "", highCaption = "";
         private String number = PerformanceTelemetry.UNAVAILABLE, suffix = "", reading = number;
 
         GaugeTile(Tile tile) {
             super(MyDashView.this.getContext());
             this.tile = tile;
             meter = Meter.forGauge(tile.gauge);
-            title = tile.gauge.label;
             roadShape = tile.face == Face.STEERING_ROAD ? new Path() : null;
             setBackground(style.box(style.theme.panel, style.theme.border));
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             ink.setTextAlign(Paint.Align.CENTER);
         }
 
-        void show(Frame frame, TemperatureSamples.Reading temperature, long now) {
-            boolean lastKnown = temperature != null && temperature.state(now) == SignalHealth.State.HELD;
-            float sample = lastKnown ? temperature.display(now) : frame.get(meter.metric);
-            if (Float.isInfinite(sample)) sample = Float.NaN;
-            Unit chosen = units.get(meter.metric);
-            if (chosen == unit && Float.compare(raw, sample) == 0 && held == lastKnown) return;
-            held = lastKnown;
-            title = held ? tile.gauge.label + " · LAST" : tile.gauge.label;
-            raw = sample;
+        void show(boolean rebind) {
+            Gauge gauge = tile.gauge;
+            if (rebind) {
+                face = tile.effectiveFace();
+                // Existing saved canvases retain their original type, padding and instrument geometry.
+                // A v1 slot was at least two of six columns wide (four on the new lattice).
+                classic = tile.slot.width >= 4 && meter.metric != null && tile.face.ordinal() <= Face.POD.ordinal()
+                        && tile.mode == Mode.LIVE && tile.label && tile.digits == Digits.AUTO
+                        && tile.accent == Accent.THEME;
+                if (classic) design = null;
+                else {
+                    if (design == null) design = new MyDashArt(style, meter);
+                    design.configure(tile, face);
+                }
+            }
+            boolean peak = tile.mode == Mode.PEAK;
+            float nextHigh = tile.mode == Mode.LIVE ? Float.NaN : finite(data.high(gauge));
+            float nextLow = tile.mode == Mode.RANGE ? finite(data.low(gauge)) : Float.NaN;
+            // Never seed or extend extrema here. A held temperature is display-only.
+            float sample = peak ? nextHigh : finite(data.value(gauge));
+            boolean lastKnown = !peak && !Float.isNaN(sample) && data.held(gauge);
+            boolean scope = face == Face.G_TRACE;
+            float lat = scope ? finite(data.value(Gauge.LAT_G)) : Float.NaN;
+            float lon = scope ? finite(data.value(Gauge.LONG_G)) : Float.NaN;
+            boolean axesChanged = Float.compare(lateral, lat) != 0 || Float.compare(longitudinal, lon) != 0;
+            boolean historyChanged = false;
+            if (scope || face == Face.TRACE) {
+                long current = data.revision();
+                historyChanged = revision != current;
+                revision = current;
+            }
+            String chosen = data.unit(gauge);
+            boolean format = rebind || !chosen.equals(unit);
+            boolean mainChanged = format || Float.compare(raw, sample) != 0;
+            boolean lowChanged = format || Float.compare(low, nextLow) != 0;
+            boolean highChanged = format || Float.compare(high, nextHigh) != 0;
+            if (!mainChanged && !lowChanged && !highChanged && held == lastKnown && !axesChanged) {
+                if (historyChanged) invalidate();
+                return;
+            }
+            if (rebind || held != lastKnown || gauge == Gauge.DCT) {
+                held = lastKnown;
+                name = data.title(gauge);
+                title = tile.label || !gauge.numeric() ? name : "";
+                if (!tile.label && (gauge == Gauge.POWER || gauge == Gauge.TORQUE)) title = "Estimate";
+                if (peak) title = title.isEmpty() ? "PEAK" : "PEAK · " + title;
+                if (held) title = title.isEmpty() ? "LAST" : title + " · LAST";
+            }
             unit = chosen;
-            number = unit.display(raw);
-            if (tile.face == Face.STEERING_ROAD && raw > 0) number = "+" + number;
-            suffix = Float.isNaN(raw) ? "" : unit.label;
-            reading = suffix.isEmpty() ? number : number + " " + suffix;
+            raw = sample;
+            low = nextLow;
+            high = nextHigh;
+            lateral = lat;
+            longitudinal = lon;
+            if (mainChanged) {
+                number = data.number(gauge, raw);
+                if (face == Face.STEERING_ROAD && raw > 0) number = "+" + number;
+                suffix = Float.isNaN(raw) ? "" : unit;
+                reading = withUnit(number, suffix);
+            }
+            if (lowChanged || highChanged) {
+                if (lowChanged && tile.mode == Mode.RANGE) lowText = formatted(low);
+                if (highChanged && (tile.mode == Mode.RANGE || tile.mode == Mode.BOTH)) highText = formatted(high);
+                if (tile.mode == Mode.RANGE) {
+                    lowCaption = "LO  " + lowText;
+                    highCaption = "HI  " + highText;
+                    summary = lowCaption + "   " + highCaption;
+                } else summary = tile.mode == Mode.BOTH ? "PEAK  " + highText : "";
+            }
+            if (design != null) {
+                if (format) design.scaleLabels(data);
+                design.update(number, suffix, raw, low, high);
+            }
             describe();
             invalidate();
         }
 
+        private String formatted(float sample) {
+            return Float.isNaN(sample) ? PerformanceTelemetry.UNAVAILABLE
+                    : withUnit(data.number(tile.gauge, sample), unit);
+        }
+
         void describe() {
-            String value = Float.isNaN(raw) ? "unavailable" : reading;
-            if (held) value += ". Last known";
-            Slot slot = tile.slot;
-            String location = edit == null ? "" : ". Row " + (slot.y + 1) + ", column " + (slot.x + 1);
-            String qualifier = tile.gauge.qualifier.isEmpty() ? "" : ". " + tile.gauge.qualifier;
-            if (tile.face == Face.STEERING_ROAD) {
-                qualifier += ". " + ROAD_NOTE;
-                if (steeringGraphicDirection == 0) qualifier += ". " + ROAD_SETUP;
+            description.setLength(0);
+            StringBuilder desc = description.append(name).append(", ");
+            if (tile.gauge.saved()) desc.append("Saved result ");
+            if (tile.mode == Mode.PEAK) desc.append("Peak ");
+            desc.append(Float.isNaN(raw) ? "unavailable" : reading);
+            if (held) desc.append(". Last known");
+            if (tile.mode == Mode.RANGE) desc.append(". Low ").append(spoken(lowText)).append(", high ").append(spoken(highText));
+            if (tile.mode == Mode.BOTH) desc.append(". Peak ").append(spoken(highText));
+            desc.append(". ").append(tile.face.label);
+            if (face != tile.face) desc.append(": ").append(face.label);
+            if (face == Face.STEERING_ROAD) {
+                desc.append(". ").append(ROAD_NOTE);
+                if (steeringGraphicDirection == 0) desc.append(". ").append(ROAD_SETUP);
             }
-            setContentDescription(tile.gauge.label + ", " + value + ". " + tile.face.label + qualifier + location);
+            if (face == Face.G_TRACE) {
+                describeAxis(desc, Gauge.LAT_G, lateral);
+                describeAxis(desc, Gauge.LONG_G, longitudinal);
+            }
+            Slot slot = tile.slot;
+            if (edit != null) desc.append(". Row ").append(slot.y + 1).append(", column ").append(slot.x + 1);
+            setContentDescription(desc.toString());
+        }
+
+        private void describeAxis(StringBuilder text, Gauge gauge, float sample) {
+            text.append(". ").append(gauge.label).append(' ');
+            if (Float.isNaN(sample)) text.append("unavailable");
+            else text.append(data.number(gauge, sample)).append(' ').append(data.unit(gauge));
         }
 
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
@@ -299,28 +412,36 @@ final class MyDashView extends ViewGroup {
                 if (isSelected() || isFocused()) drawSelection(canvas, w, h);
                 return;
             }
-            boolean qualified = !tile.gauge.qualifier.isEmpty();
-            float header = qualified ? Math.min(style.dp(39), h * .43f) : Math.min(style.dp(31), h * .34f);
-            text(canvas, title, cx, header * (qualified ? .31f : .55f), w - 2 * pad,
-                    Math.min(sp(17), header * (qualified ? .54f : .64f)), DashStyle.TITLE, style.theme.dim);
-            if (qualified) {
-                text(canvas, tile.gauge.qualifier, cx, header * .76f, w - 2 * pad,
-                        Math.min(sp(13), header * .46f), DashStyle.LABEL, style.theme.dim);
-            }
-            if (tile.face == Face.RETRO) drawDial(canvas, cx, header, w, h, pad);
-            else if (tile.face == Face.SWEEP) drawSweep(canvas, cx, header, w, h, pad);
-            else if (tile.face != Face.DIGITAL && tile.face != Face.MOTORSPORT && tile.face != Face.SEGMENTS) {
+            if (!classic) pad = Math.min(style.dp(13), w * .047f);
+            boolean strip = face == Face.RACE_TACH && design.inlineTach(w - 2 * pad);
+            float header = strip ? h * .045f : drawHeader(canvas, w, h, pad);
+            float body = h - header - style.dp(5);
+            boolean drawn = false;
+            if (design != null) {
                 int save = canvas.save();
                 canvas.translate(pad, header);
-                art.draw(canvas, tile.face, w - 2 * pad, h - header - style.dp(5),
-                        meter.fraction(raw), meter.signed, number, suffix, reading);
+                drawn = design.draw(canvas, w - 2 * pad, body, data, title, summary);
+                canvas.restoreToCount(save);
+            }
+            if (!drawn) drawOriginal(canvas, w, h, cx, pad, header);
+            if (isSelected() || isFocused()) drawSelection(canvas, w, h);
+        }
+
+        private void drawOriginal(Canvas canvas, float w, float h, float cx, float pad, float header) {
+            if (face == Face.RETRO) drawDial(canvas, cx, header, w, h, pad);
+            else if (face == Face.SWEEP) drawSweep(canvas, cx, header, w, h, pad);
+            else if (face != Face.DIGITAL && face != Face.MOTORSPORT && face != Face.SEGMENTS) {
+                int save = canvas.save();
+                canvas.translate(pad, header);
+                art.draw(canvas, face, w - 2 * pad, h - header - style.dp(5),
+                        meter.fraction(raw), meter.signed, number, suffix, reading, design);
                 canvas.restoreToCount(save);
             } else {
                 float bottom = h - style.dp(4);
-                if (tile.face == Face.MOTORSPORT || tile.face == Face.SEGMENTS) {
+                if (face == Face.MOTORSPORT || face == Face.SEGMENTS) {
                     float rail = Math.min(style.dp(10), h * .15f);
                     float railBottom = bottom - style.dp(3);
-                    if (tile.face == Face.SEGMENTS) drawSegments(canvas, pad, railBottom - rail, w - pad, railBottom);
+                    if (face == Face.SEGMENTS) drawSegments(canvas, pad, railBottom - rail, w - pad, railBottom);
                     else drawBar(canvas, pad, railBottom - rail, w - pad, railBottom);
                     bottom -= rail + style.dp(5);
                 } else {
@@ -330,12 +451,54 @@ final class MyDashView extends ViewGroup {
                 text(canvas, reading, cx, (header + bottom) * .5f, w - 2 * pad,
                         Math.min(sp(52), (bottom - header) * .70f), DashStyle.DIGITS, style.theme.text);
             }
-            if (isSelected() || isFocused()) drawSelection(canvas, w, h);
+        }
+
+        private float drawHeader(Canvas canvas, float w, float h, float pad) {
+            float full = w - 2 * pad;
+            if (classic) {
+                float header = Math.min(style.dp(31), h * .34f);
+                text(canvas, title, w * .5f, header * .55f, full,
+                        Math.min(sp(17), header * .64f), DashStyle.TITLE, style.theme.dim);
+                return header;
+            }
+            // Stack when a side-by-side pair would shrink the title and summary to fine print.
+            float inset = Math.min(style.dp(7), h * .06f);
+            boolean pair = !title.isEmpty() && !summary.isEmpty();
+            ink.setTypeface(DashStyle.TITLE);
+            ink.setTextSize(Math.min(sp(12), h * .14f));
+            float left = ink.measureText(title), right = ink.measureText(summary);
+            float gap = Math.min(style.dp(8), full * .07f);
+            boolean stack = pair && left + right + gap > full;
+            boolean split = tile.mode == Mode.RANGE && right > full;
+            int rows = (left + right > 0 ? 1 : 0) + (stack ? 1 : 0) + (split ? 1 : 0);
+            if (rows == 0) return inset;
+            float row = Math.min(sp(21), (h - inset) * .52f / (rows + .75f));
+            float y = inset + row * .5f;
+            float cut = pair && !stack ? (full - gap) * left / (left + right) : full;
+            alignedText(canvas, title, pad, y, cut, row * .76f, DashStyle.TITLE, style.theme.dim, Paint.Align.LEFT);
+            if (stack) y += row;
+            float space = pair && !stack ? full - cut - gap : full;
+            boolean pin = tile.marker && !summary.isEmpty() && !Float.isNaN(high);
+            float pinWidth = pin ? Math.min(row * .52f, space * .1f) : 0;
+            if (split) {
+                alignedText(canvas, lowCaption, stack ? pad + pinWidth : w - pad - pinWidth, y, space - pinWidth,
+                        row * .76f, DashStyle.TITLE, design.emphasis, stack ? Paint.Align.LEFT : Paint.Align.RIGHT);
+                y += row;
+            }
+            alignedText(canvas, split ? highCaption : summary, stack ? pad + pinWidth : w - pad - pinWidth, y, space - pinWidth,
+                    row * .76f, DashStyle.TITLE, design.emphasis, stack ? Paint.Align.LEFT : Paint.Align.RIGHT);
+            if (pin) {
+                float x = stack ? pad + pinWidth * .35f : w - pad - pinWidth * .35f;
+                fill(design.emphasis);
+                canvas.drawCircle(x, y, pinWidth * .27f, ink);
+            }
+            return inset + row * rows + Math.min(style.dp(3), h * .025f);
         }
 
         private void drawDial(Canvas canvas, float cx, float header, float w, float h, float pad) {
             float area = h - header;
             float radius = Math.min(w - pad * 2, area - pad) * .5f;
+            if (!classic) radius = Math.min(radius, area * .425f);
             if (radius <= 0) return;
             float cy = header + area * .48f;
             float start = 138, travel = 264;
@@ -345,9 +508,10 @@ final class MyDashView extends ViewGroup {
             stroke(style.theme.dim, Math.max(1, style.dp(1)));
             for (int i = 0; i <= 8; i++) tick(canvas, cx, cy, radius, start + travel * i / 8, .86f);
             if (!Float.isNaN(raw)) {
-                stroke(signalInk, style.dp(3));
+                stroke(classic ? signalInk : design.accent, style.dp(3));
                 tick(canvas, cx, cy, radius, start + travel * meter.fraction(raw), .71f);
             }
+            if (design != null) design.radialMarks(canvas, cx, cy, radius, start, travel);
             text(canvas, number, cx, cy - radius * .10f, radius * 1.39f,
                     Math.min(sp(42), radius * .61f), DashStyle.DIGITS, style.theme.text);
             text(canvas, suffix, cx, cy + radius * .37f, radius * 1.31f,
@@ -368,7 +532,7 @@ final class MyDashView extends ViewGroup {
             float origin = meter.signed ? .5f : 0f;
             if (!Float.isNaN(raw)) {
                 float level = meter.fraction(raw);
-                stroke(signalInk, weight);
+                stroke(classic ? signalInk : design.accent, weight);
                 canvas.drawArc(shape, start + travel * Math.min(origin, level), travel * Math.abs(level - origin), false, ink);
             }
             stroke(style.theme.dim, Math.max(1, style.dp(1)));
@@ -379,8 +543,21 @@ final class MyDashView extends ViewGroup {
                 stroke(style.theme.text, Math.max(1, style.dp(2)));
                 sweepTick(canvas, cx, cy, rx, ry, start + travel * meter.fraction(raw), style.dp(4), style.dp(4));
             }
+            if (design != null) {
+                sweepMark(canvas, cx, cy, rx, ry, start + travel * design.low);
+                sweepMark(canvas, cx, cy, rx, ry, start + travel * design.high);
+            }
             text(canvas, reading, cx, (cy + bottom) * .5f, w - 2 * pad,
                     Math.min(sp(50), (bottom - cy) * .78f), DashStyle.DIGITS, style.theme.text);
+        }
+
+        private void sweepMark(Canvas canvas, float cx, float cy, float rx, float ry, float degrees) {
+            if (Float.isNaN(degrees)) return;
+            double angle = Math.toRadians(degrees);
+            float x = (float) Math.cos(angle), y = (float) Math.sin(angle);
+            float length = Math.min(style.dp(8), ry * .24f);
+            design.mark(canvas, cx + x * (rx - length), cy + y * (ry - length),
+                    cx + x * (rx + length), cy + y * (ry + length));
         }
 
         private void sweepTick(Canvas canvas, float cx, float cy, float rx, float ry, float degrees,
@@ -448,21 +625,30 @@ final class MyDashView extends ViewGroup {
             // Base degrees from the supplied frame only. Never hold an earlier direction or infer a path.
             float bend = SteeringVisual.tipOffset(raw, steeringGraphicDirection);
             boolean liveRoad = !Float.isNaN(bend);
-            String status = steeringGraphicDirection == 0 ? ROAD_SETUP : liveRoad ? "" : "Angle unavailable";
-            float cx = w * .5f, margin = Math.max(pad, style.dp(14));
+            boolean compact = !classic && w < style.dp(165);
+            float cx = w * .5f, margin = compact ? w * .05f : Math.max(pad, style.dp(14));
             float header = Math.min(style.dp(37), h * .22f);
-            float titleWidth = cx - margin - style.dp(5);
-            alignedText(canvas, tile.gauge.label, margin, header * .56f, titleWidth, Math.min(sp(17), header * .55f),
-                    DashStyle.TITLE, style.theme.dim, Paint.Align.LEFT);
-            alignedText(canvas, reading, w - margin, header * .56f, titleWidth, Math.min(sp(28), header * .72f),
-                    DashStyle.DIGITS, style.theme.text, Paint.Align.RIGHT);
             float footer = Math.min(style.dp(24), h * .15f);
             float bottom = h - footer - style.dp(4), top = header + style.dp(3);
             float height = bottom - top;
             if (height <= 0) return;
             float noteSize = Math.min(sp(13), footer * .43f);
-            String caption = status.isEmpty() ? ROAD_NOTE : ROAD_NOTE + "  ·  " + status;
-            text(canvas, caption, cx, h - footer * .48f, w - 2 * margin, noteSize, DashStyle.LABEL, style.theme.dim);
+            if (compact) {
+                float full = w - 2 * margin;
+                text(canvas, title, cx, header * .29f, full, header * .36f, DashStyle.TITLE, style.theme.dim);
+                text(canvas, reading, cx, header * .77f, full, header * .47f, DashStyle.DIGITS, style.theme.text);
+                text(canvas, ROAD_NOTE, cx, h - footer * .80f, full, noteSize, DashStyle.LABEL, style.theme.dim);
+                String status = steeringGraphicDirection == 0 ? ROAD_SETUP : liveRoad ? "" : "Angle unavailable";
+                text(canvas, status, cx, h - footer * .31f, full, noteSize, DashStyle.LABEL, style.theme.dim);
+            } else {
+                float titleWidth = cx - margin - style.dp(5);
+                alignedText(canvas, title, margin, header * .56f, titleWidth, Math.min(sp(17), header * .55f),
+                        DashStyle.TITLE, style.theme.dim, Paint.Align.LEFT);
+                alignedText(canvas, reading, w - margin, header * .56f, title.isEmpty() ? 2 * titleWidth : titleWidth,
+                        Math.min(sp(28), header * .72f), DashStyle.DIGITS, style.theme.text, Paint.Align.RIGHT);
+                String caption = steeringGraphicDirection == 0 ? ROAD_UNSET : liveRoad ? ROAD_NOTE : ROAD_MISSING;
+                text(canvas, caption, cx, h - footer * .48f, w - 2 * margin, noteSize, DashStyle.LABEL, style.theme.dim);
+            }
 
             float carHeight = Math.min(height * .49f, w - 2 * margin);
             if (carHeight <= 0) return;
@@ -494,7 +680,7 @@ final class MyDashView extends ViewGroup {
             roadShape.quadTo(midLeft, controlY, farLeft, far);
             roadShape.moveTo(nearRight, near);
             roadShape.quadTo(midRight, controlY, farRight, far);
-            stroke(signalInk, Math.max(1, style.dp(2)));
+            stroke(classic ? signalInk : design.accent, Math.max(1, style.dp(2)));
             canvas.drawPath(roadShape, ink);
 
             // Crossbars make the bend easier to read; they do not indicate distances or a predicted path.
@@ -599,6 +785,7 @@ final class MyDashView extends ViewGroup {
             ink.setTextSize(size);
             float pixels = ink.measureText(value);
             if (pixels > width) ink.setTextSize(size * width / pixels);
+            if (design != null && typeface == DashStyle.DIGITS) ink.setTextSize(ink.getTextSize() * design.scale);
             ink.getFontMetrics(font);
             canvas.drawText(value, anchor, cy - (font.ascent + font.descent) * .5f, ink);
         }
@@ -616,7 +803,7 @@ final class MyDashView extends ViewGroup {
     }
 
     /** Geometry uses fixed base-unit bounds; presentation units only format the displayed number. */
-    private enum Meter {
+    enum Meter {
         RPM(Metric.RPM, 0, PerformanceTelemetry.RPM_SCALE, false),
         SPEED(Metric.SPEED, 0, 320, false), BOOST(Metric.BOOST, 0, PerformanceTelemetry.BOOST_SCALE, false),
         OIL(Metric.OIL_TEMP, -50, 160, false), COOLANT(Metric.COOLANT_TEMP, -50, 160, false),
@@ -626,7 +813,8 @@ final class MyDashView extends ViewGroup {
         PEDAL(Metric.PEDAL_INPUT, 0, 254, false), BRAKE(Metric.BRAKE_INPUT, 0, Float.NaN, false),
         CHARGE(Metric.BATTERY_CHARGE, 0, 100, false),
         // Like the existing traces, these visual bounds are not vehicle output ratings.
-        POWER(Metric.POWER, 0, 350, false), TORQUE(Metric.TORQUE, 0, 400, false);
+        POWER(Metric.POWER, 0, 350, false), TORQUE(Metric.TORQUE, 0, 400, false),
+        COMBINED_G(null, 0, 1.5f, false), TEMP_DELTA(null, -50, 50, true), NONE(null, 0, Float.NaN, false);
 
         final Metric metric;
         final float minimum, maximum;
@@ -639,7 +827,7 @@ final class MyDashView extends ViewGroup {
             this.signed = signed;
         }
 
-        static Meter forGauge(Gauge gauge) { return valueOf(gauge.name()); }
+        static Meter forGauge(Gauge gauge) { return gauge.numeric() ? valueOf(gauge.name()) : NONE; }
         float fraction(float raw) { return Math.max(0, Math.min(1, (raw - minimum) / (maximum - minimum))); }
     }
 }

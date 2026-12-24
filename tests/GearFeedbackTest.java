@@ -43,7 +43,7 @@ final class GearFeedbackTest {
         cap.stop(1600, End.USER);
         String report = cap.text();
         require(!cap.active() && report != null, "explicit stop freezes report");
-        require(report.startsWith("NDash gear feedback v1\napp_version=0.4.6\n") && report.contains("transmission=dct\n")
+        require(report.startsWith("NDash gear feedback v1\napp_version=0.4.11\n") && report.contains("transmission=dct\n")
                 && report.contains("oem_gear_decode=matched\n"), "versioned technical header");
         require(report.contains("duration_ms=600\n") && report.contains("stop=user\n") && report.contains("packets=3\n"), "bounded counts and elapsed time");
         require(report.contains("gear,100,41,8,255,0,1,1,2,4,5,6,7,91,8,1,1\n"), "one allowlisted packet with provenance fields");
@@ -126,7 +126,7 @@ final class GearFeedbackTest {
         cap.stop(start + 4, End.BACKGROUND);
         String report = cap.text();
         require(!cap.active() && cap.manualTestSnapshot(start + 4) == null
-                        && report.startsWith("NDash 6MT test v2\napp_version=0.4.6\napp_build=33\n")
+                        && report.startsWith("NDash 6MT test v2\napp_version=0.4.11\napp_build=33\n")
                         && report.contains("transmission=manual_owner_confirmed\nscope=candidate_b4_unverified\n")
                         && report.contains("stop=background\ncallbacks=1\nrows=2\n")
                         && report.endsWith(ManualGearCapture.COLUMNS + "gear,1,41,255,,,,\npoll,3,,,0,1,750,2\n"),
@@ -413,10 +413,22 @@ final class GearFeedbackTest {
             reconstructed.append(page);
         }
         require(report.contentEquals(reconstructed), "all preview pages preserve the exact report without omitted rows");
+        legacyNotices();
         require(!full.start(Transmission.MANUAL, PRODUCT, BUILD, 1_200_005), "keep an unhandled report until discarded");
         full.discard();
         require(full.start(Transmission.MANUAL, PRODUCT, BUILD, 1_200_005), "fresh capture after discard");
         full.stop(1_200_015, End.BACKGROUND);
         require(full.text().contains("rows=0\n") && full.text().contains("stop=background\n"), "background stops; no sample bleed");
+    }
+
+    private static void legacyNotices() {
+        String prefix = new String(new char[4095]).replace('\0', 'x') + "\n";
+        String notice = "# Boost scale unverified, pedal/brake raw, 12V charge not voltage. Engine raw codes are uncalibrated candidates.\n";
+        String data = "tester_calibration=tuned\n# Boost scale comparison\npoll,250,0,0\n";
+        GearFeedback.Preview preview = new GearFeedback.Preview(prefix + notice + data);
+        require(preview.size() == 2 && prefix.equals(preview.displayPage(0)), "unrelated pages unchanged");
+        require(preview.displayPage(1).equals("# Boost is estimated, pedal/brake raw, 12V charge not voltage. Engine raw codes are candidates only.\n" + data),
+                "legacy gauge notice removed without dropping adjacent notes or samples");
+        require(preview.page(1).equals(notice + data), "display cleanup leaves original bytes available");
     }
 }

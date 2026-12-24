@@ -5,6 +5,13 @@ import one.ndash.DctSelectorPreview.Sample;
 
 public final class DctSelectorPreviewTest {
     public static void main(String[] args) {
+        drivePaddleRun();
+        targetAgreementAndContinuity();
+        paddleGuards();
+        paddleConflicts();
+        paddleHandoff();
+        oldRangeOnlyMasks();
+        opposedAtReceipt();
         matchingPollSupersedesQueuedConflict();
         conflictingRangeMustNotResurface();
         conflictBetweenDrawsRetiresQueuedRange();
@@ -15,7 +22,180 @@ public final class DctSelectorPreviewTest {
         newerParkRetiresConflictingCallback();
         parkPublicationSupersedesQueuedDrive();
         delayedParkPublicationRetiresCachedDrive();
-        System.out.println("PASS: automatic DCT without user actions; automatic on first compatible range after reconnect, P/R/N/D and M1–M8, malformed/conflict/expiry guards and reset.");
+        System.out.println("PASS: automatic DCT without user actions; automatic on first compatible range after reconnect, P/R/N/D, M1–M8 and D1–D8, paddle handoff, malformed/conflict/expiry guards and reset.");
+    }
+
+    private static void drivePaddleRun() {
+        DctSelectorPreview preview = new DctSelectorPreview();
+        ConfirmedDctSelector.Receipt receipt = new ConfirmedDctSelector.Receipt();
+        receive(preview, packet(5, 1, 1), 100);
+        expect(Sample.DRIVE, preview, 100, 3);
+        long at = 100;
+        for (int gear = 1; gear <= 8; gear++) {
+            at += 499;
+            require(preview.accept(packet(12, gear, gear), at, preview.parkSnapshot(), at), "refresh target " + gear);
+            Sample shown = preview.sample(at, 3, receipt);
+            String expected = "D" + gear;
+            require(expected.equals(shown.label), "expected " + expected + " after Drive but saw " + shown);
+            require(receipt.forLabel(expected) == at, "target and receipt must be paired");
+            expect(shown, preview, at + 498, Float.NaN);
+        }
+        expect(Sample.UNAVAILABLE, preview, at + 500, 3);
+        receive(preview, packet(5, 8, 8), at + 501);
+        expect(Sample.DRIVE, preview, at + 501, 3);
+        receive(preview, packet(12, 7, 7), at + 502);
+        require("D7".equals(preview.sample(at + 502, 0).label), "a new temporary run");
+        receive(preview, packet(5, 7, 7), at + 503);
+        expect(Sample.DRIVE, preview, at + 503, 3);
+        receive(preview, packet(8, 7, 7), at + 504);
+        expect(Sample.M7, preview, at + 504, 3);
+    }
+
+    private static void targetAgreementAndContinuity() {
+        DctSelectorPreview p = new DctSelectorPreview();
+        receive(p, packet(5, 1, 1), 0);
+        expect(Sample.DRIVE, p, 0, 3);
+        receive(p, packet(12, 2, 3), 400);
+        expect(Sample.UNAVAILABLE, p, 400, 3);
+        receive(p, packet(12, 3, 3), 800);
+        expect(Sample.D3, p, 800, 3); // Compatible stream, despite the bad target on this listener.
+        receive(p, packet(12, 2, 3), 900);
+        p.renew(950, true);
+        receive(p, packet(12, 2, 2), 1000);
+        expect(Sample.UNAVAILABLE, p, 1000, 3); // A bad pair cannot seed a handoff.
+    }
+
+    private static void paddleGuards() {
+        DctSelectorPreview p = new DctSelectorPreview();
+        byte[] drive = packet(5, 3, 3), paddle = packet(12, 2, 2);
+        receive(p, paddle, 10);
+        expect(Sample.OFF, p, 10, 3); // No run from a legacy D or an orphan code 12.
+        receive(p, packet(8, 3, 3), 11);
+        receive(p, paddle, 12);
+        expect(Sample.UNAVAILABLE, p, 12, 3);
+        receive(p, drive, 20);
+        receive(p, paddle, 520);
+        receive(p, paddle, 521);
+        expect(Sample.UNAVAILABLE, p, 521, 3);
+        receive(p, drive, 600);
+        receive(p, paddle, 610);
+        receive(p, packet(7, 0, 0), 609); // An older callback cannot rewind a valid target.
+        expect(Sample.D2, p, 610, 3);
+        receive(p, packet(12, 1, 2), 860);
+        expect(Sample.UNAVAILABLE, p, 860, 3);
+        receive(p, packet(12, 1, 1), 1110);
+        expect(Sample.D1, p, 1110, 3); // Agreement in the same contiguous run, not a held D2.
+        for (int invalid : new int[]{0, 9, 255}) {
+            receive(p, packet(12, invalid, invalid), 1120);
+            expect(Sample.UNAVAILABLE, p, 1120, 3);
+        }
+        byte[] wrongType = paddle.clone(), wrongFlag = paddle.clone();
+        wrongType[38] = 7; wrongFlag[39] = 0;
+        for (byte[] stop : new byte[][]{null, new byte[40], new byte[42], wrongType, wrongFlag,
+                packet(0, 0, 0), packet(6, 2, 2), packet(7, 2, 2), packet(8, 2, 2), packet(255, 2, 2)}) {
+            receive(p, drive, 1200); receive(p, paddle, 1200);
+            expect(Sample.D2, p, 1200, 3);
+            receive(p, stop, 1200); receive(p, paddle, 1200);
+            expect(Sample.UNAVAILABLE, p, 1200, 3);
+        }
+        receive(p, drive, 1300);
+        require(!p.accept(paddle, 1310, p.parkSnapshot(), 1810), "processing delay cannot renew target");
+        expect(Sample.UNAVAILABLE, p, 1810, 3);
+    }
+
+    private static void paddleConflicts() {
+        for (int conflict = 0; conflict <= 2; conflict++) {
+            DctSelectorPreview p = new DctSelectorPreview();
+            receive(p, packet(5, 0, 0), 90);
+            receive(p, packet(12, 4, 4), 100);
+            ParkSnapshot pending = p.parkSnapshot();
+            p.retireConflict(3); // Matching poll keeps the cache, not the pending callback.
+            require(!p.accept(packet(12, 5, 5), 110, pending, 110), "queued target after poll");
+            expect(Sample.D4, p, 110, 3);
+            pending = p.parkSnapshot();
+            if (conflict == 0) { p.updatePark(99); p.updatePark(-1); }
+            else { p.retireConflict(conflict); p.retireConflict(Float.NaN); }
+            require(!p.accept(packet(5, 4, 4), 120, pending, 120), "queued Drive after conflict");
+            receive(p, packet(12, 5, 5), 130);
+            expect(Sample.UNAVAILABLE, p, 130, Float.NaN);
+            receive(p, packet(5, 5, 5), 140);
+            receive(p, packet(12, 5, 5), 141);
+            expect(Sample.D5, p, 141, 3);
+            expect(Sample.UNAVAILABLE, p, 142, 1); // Redraw detects the conflict too.
+            receive(p, packet(12, 3, 3), 143);
+            expect(Sample.UNAVAILABLE, p, 143, Float.NaN);
+        }
+    }
+
+    private static void paddleHandoff() {
+        DctSelectorPreview p = new DctSelectorPreview();
+        byte[] drive = packet(5, 2, 2), paddle = packet(12, 3, 3);
+        receive(p, drive, 100);
+        p.receive(packet(6, 0, 0), 99, p.parkSnapshot(), 101, false, null);
+        expect(Sample.DRIVE, p, 101, 3);
+        p.renew(200, true);
+        expect(Sample.DRIVE, p, 599, 3);
+        receive(p, paddle, 599);
+        expect(Sample.D3, p, 599, 3);
+        ConfirmedDctSelector.Receipt before = new ConfirmedDctSelector.Receipt();
+        p.sample(599, 3, before);
+        ParkSnapshot old = p.parkSnapshot();
+        p.renew(600, true);
+        require(before.forLabel("D3") < 0, "a retired digit must not qualify even before resampling");
+        require(!p.accept(paddle, 600, old, 600), "same-tick queued receipt across renewal");
+        p.renew(610, true);
+        receive(p, paddle, 620);
+        expect(Sample.UNAVAILABLE, p, 620, 3);
+        receive(p, packet(8, 1, 1), 630);
+        p.renew(640, true);
+        expect(Sample.M1, p, 1129, 3);
+        expect(Sample.UNAVAILABLE, p, 1130, 3);
+        receive(p, drive, 1200); receive(p, paddle, 1210);
+        p.renew(1300, true);
+        p.retireConflict(2);
+        receive(p, paddle, 1310);
+        expect(Sample.UNAVAILABLE, p, 1310, 3);
+        receive(p, drive, 1400); receive(p, paddle, 1410);
+        p.renew(1500, true);
+        require(!p.accept(paddle, 1499, p.parkSnapshot(), 1501), "pre-renewal timestamp revived a paddle");
+        expect(Sample.UNAVAILABLE, p, 1501, 3);
+        receive(p, packet(12, 1, 2), 1900);
+        expect(Sample.UNAVAILABLE, p, 1900, 3);
+        receive(p, paddle, 1910); // A disagreement can't extend a handoff past the last good receipt.
+        expect(Sample.UNAVAILABLE, p, 1910, 3);
+    }
+
+    private static void oldRangeOnlyMasks() {
+        for (int range : new int[]{1, 2}) for (int age : new int[]{499, 500, 650, 1490})
+                for (boolean draw : new boolean[]{false, true}) {
+            DctSelectorPreview p = new DctSelectorPreview();
+            receive(p, packet(5, 1, 1), 90);
+            p.retireConflict(range, 100);
+            long at = 100 + age;
+            receive(p, packet(5, 1, 1), at);
+            receive(p, packet(12, 4, 4), at + 1);
+            if (draw) expect(Sample.UNAVAILABLE, p, at + 2, range);
+            p.retireConflict(3, at + 3);
+            expect(age < 500 ? Sample.UNAVAILABLE : Sample.D4, p, at + 4, 3);
+            expect(Sample.UNAVAILABLE, p, at + 501, 3);
+        }
+    }
+
+    private static void opposedAtReceipt() {
+        for (int range : new int[]{1, 2, 3}) for (int code : new int[]{5, 6, 7, 8})
+                for (int age : new int[]{499, 500}) for (boolean draw : new boolean[]{false, true}) {
+            DctSelectorPreview p = new DctSelectorPreview();
+            p.poll(300, 100, -1, range); // Original observation, not delivery, owns the cutoff.
+            long at = 100 + age;
+            receive(p, packet(code, 3, 3), at);
+            Sample value = code == 5 ? Sample.DRIVE : code == 6 ? Sample.NEUTRAL : code == 7 ? Sample.REVERSE : Sample.M3;
+            boolean agrees = range == (code == 6 ? 2 : code == 7 ? 1 : 3);
+            if (draw) expect(agrees ? value : Sample.UNAVAILABLE, p, at, range);
+            p.poll(at + 1, at + 1, -1, Float.NaN);
+            expect(agrees || age == 500 ? value : Sample.UNAVAILABLE, p, at + 2, Float.NaN);
+            receive(p, packet(8, 4, 4), at + 3);
+            expect(Sample.M4, p, at + 4, Float.NaN);
+        }
     }
 
     private static void matchingPollSupersedesQueuedConflict() {

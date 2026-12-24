@@ -28,15 +28,17 @@ final class DashboardSwipe extends ScrollView {
     private final int index, count, slop;
     private final float minDistance, flickDistance, slide;
     private final Step step;
+    private final Runnable scrolled;
     private Axis axis = Axis.UNDECIDED;
     private float startX, startY;
     private long pressedAt;
 
-    DashboardSwipe(Context context, DashStyle style, int index, int count, Step step) {
+    DashboardSwipe(Context context, DashStyle style, int index, int count, Step step, Runnable scrolled) {
         super(context);
         this.index = index;
         this.count = count;
         this.step = step;
+        this.scrolled = scrolled;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         minDistance = style.dp(48);
         flickDistance = style.dp(36);
@@ -87,7 +89,10 @@ final class DashboardSwipe extends ScrollView {
     }
 
     @Override protected void onScrollChanged(int l, int t, int oldL, int oldT) {
-        if (l != oldL || t != oldT) cancelHold();
+        if (l != oldL || t != oldT) {
+            cancelHold();
+            if (scrolled != null) scrolled.run();
+        }
         super.onScrollChanged(l, t, oldL, oldT);
     }
 
@@ -124,7 +129,9 @@ final class DashboardSwipe extends ScrollView {
             boolean canMove = index + direction >= 0 && index + direction < count;
             if (action == MotionEvent.ACTION_MOVE) {
                 float drift = canMove ? Math.min(slide, Math.abs(delta) * .25f) : 0;
+                // Translation doesn't trigger onScrollChanged and can reverse before the next frame.
                 getChildAt(0).setTranslationX(Math.copySign(drift, delta));
+                if (scrolled != null) scrolled.run();
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 axis = Axis.UNDECIDED;
                 float travel = Math.abs(delta);
@@ -144,6 +151,7 @@ final class DashboardSwipe extends ScrollView {
 
     void slideIn(int direction) {
         getChildAt(0).setTranslationX(direction * slide);
+        if (scrolled != null) scrolled.run();
         settle(90);
     }
 

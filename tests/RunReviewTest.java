@@ -50,6 +50,8 @@ final class RunReviewTest {
             require(RunHistory.delete(dir, first) && RunHistory.list(dir).size() == 1, "delete one run only");
             distanceRunReopens(dir);
             crawlingFinishReopens(dir);
+            rollingRunReopens(dir);
+            movingArmReopens(dir);
             System.out.println("NDash completed run capture, durable history, missing values and spreadsheet CSV checks passed.");
         } finally {
             for (File f : dir.listFiles()) f.delete();
@@ -99,6 +101,70 @@ final class RunReviewTest {
                 "reopening run history must not discard a valid low-speed finish");
         SessionLog.Data trace = RunHistory.read(dir, reopened.get(0));
         require(trace.valueAt(trace.size() - 1, Metric.SPEED) == 0, "the archive keeps the observed stopped sample");
+    }
+
+    private static void movingArmReopens(File dir) throws IOException {
+        for (Target target : new Target[]{Target.MPH_60_130, Target.KMH_100, Target.MILE_4}) {
+            AccelerationTimer timer = new AccelerationTimer();
+            timer.onSpeed(1000, 112, 1000);
+            require(timer.arm(target, 1000), "arm without a stop: " + target);
+            RunHistory.Capture capture = new RunHistory.Capture(target, 1700000007000L);
+            capture.observe(timer, 1000, sample(112));
+            int low = target.rolling() ? 92 : 0;
+            long at = 1000;
+            for (int speed = 108; speed >= low; speed -= 4) {
+                at += 200;
+                timer.onSpeed(at, speed, at);
+                capture.observe(timer, at, sample(speed));
+                require(timer.phase() == AccelerationTimer.Phase.ARMED && capture.finish(timer) == null,
+                        "a decelerating approach never creates a result: " + target);
+            }
+            for (int i = 1; i <= 100 && timer.active(); i++) {
+                at += 200;
+                int speed = Math.min(212, low + i * 4);
+                timer.onSpeed(at, speed, at + 9);
+                capture.observe(timer, at, sample(speed));
+            }
+            RunHistory.Entry saved = RunHistory.save(dir, capture.finish(timer));
+            SessionLog.Data data = RunHistory.read(dir, saved);
+            if (target.rolling()) {
+                require(saved.elapsedMs == 5633 && data.timeAt(0) == 172 && data.valueAt(0, Metric.SPEED) == 100
+                        && data.size() == 29, "re-approach after arming above 60 must not enter rolling history");
+            } else {
+                require(data.timeAt(0) == 0 && data.valueAt(0, Metric.SPEED) == 0 && data.timeAt(1) == 100
+                        && data.valueAt(1, Metric.SPEED) == 4, "a moving arm cannot substitute for the stopped sample");
+            }
+            require(RunHistory.delete(dir, saved), "remove only the new run");
+        }
+    }
+
+    private static void rollingRunReopens(File dir) throws IOException {
+        Target target = Target.MPH_60_130;
+        AccelerationTimer timer = new AccelerationTimer();
+        timer.onSpeed(1000, 0, 1000);
+        require(timer.arm(target, 1000), "arm the rolling comparison at rest");
+        RunHistory.Capture capture = new RunHistory.Capture(target, 1700000006000L);
+        for (int i = 0; i <= 53; i++) {
+            long at = 1000 + i * 200L;
+            timer.onSpeed(at, i * 4, at + 9);
+            capture.observe(timer, at, sample(i * 4));
+        }
+        RunHistory.Entry saved = RunHistory.save(dir, capture.finish(timer));
+        List<RunHistory.Entry> entries = RunHistory.list(dir);
+        require(entries.size() == 4 && entries.get(0).id.equals(saved.id) && entries.get(0).target == target
+                && entries.get(0).elapsedMs == 5633 && entries.get(0).feet60Ms == -1,
+                "60–130 must reopen as its own target beside existing speed and distance runs");
+        SessionLog.Data trace = RunHistory.read(dir, entries.get(0));
+        require(trace.timeAt(0) == 172 && trace.valueAt(0, Metric.SPEED) == 100 && trace.size() == 29,
+                "do not label the below-60 approach sample as a time-zero observation");
+        require(Float.isNaN(TraceAlignment.at(trace, Metric.SPEED, 0)) && trace.duration() == 5772
+                && trace.valueAt(trace.size() - 1, Metric.SPEED) == 212, "preserve real observations for review");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        SessionLog.exportCsv(trace, out);
+        String[] lines = out.toString("UTF-8").split("\n");
+        require(lines.length == 30 && lines[1].startsWith("172,100.0,") && lines[29].startsWith("5772,212.0,"),
+                "rolling CSV uses crossing-relative times and raw km/h");
+        require(RunHistory.delete(dir, saved) && RunHistory.list(dir).size() == 3, "delete only the rolling run");
     }
 
     private static RunHistory.Entry completed(File dir, Target target, long wallTime) throws IOException {

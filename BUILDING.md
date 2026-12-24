@@ -1,4 +1,4 @@
-# Build and verify NDash 0.4.6
+# Build and verify NDash 0.4.11
 
 This is the source for the read-only NDash app (`one.ndash`). See the [README](README.md#compatibility-and-testing) for vehicle compatibility and test status. No N Glow code, retired lighting experiments, signing material, or Hyundai binaries are needed to build this tree.
 
@@ -10,19 +10,29 @@ Use Bash and a full **JDK 17**. Building the APK also needs **Android SDK Platfo
 ./scripts/test.sh
 python3 tests/test_package_compat.py
 python3 tests/test_unified_logs.py
+python3 tests/test_mydash_integration.py
+python3 tests/test_dashboard_header.py
+python3 tests/test_manual_gear_ui.py
+python3 tests/test_mode_exit.py
+python3 tests/test_battery_recording.py
+python3 tests/test_drag_actions.py
 ./scripts/build.sh
 ```
 
-The first command runs the JVM suites without an Android device or vehicle. The second verifies the NEMESIS filter settings, app-only descriptor and listing icon. The third checks the unified log workflow. The fourth builds `build/NDash-0.4.6-unsigned.apk`; it does not sign or install it. The hand-written OEM declarations in `ndash/src/compile-stubs/` are compile-time only. The real optional interfaces are supplied by the head unit at runtime, not bundled into the APK.
+The JVM suites run without an Android device or vehicle. They cover moving and stationary Drag arming, both 60 mph crossing directions, delayed samples, standing launches, saved traces, handbrake freshness, missing values and late replies. The receiver tests check drive-mode handoff, the optional profile read and the fresh-RPM retry. The battery fixture checks the registered service name, getter priority, timing and raw HSCAN isolation with simulated Android and BCM classes. It does not prove head-unit access.
 
-Check the six compiled launcher icons with `python3 tests/test_launcher_icons.py /path/to/build-tools/35.0.0/aapt build/NDash-0.4.6-unsigned.apk`. The PNGs are included; building the APK does not need image tools. To regenerate the icons after editing the [SVG master](docs/branding/ndash-icon.svg), use the optional `scripts/render-icons.py` with CairoSVG 2.9.1 (and its Cairo library) and Pillow 13.0.0.
+The Python checks cover Android and NEMESIS versions and filters, the app-only descriptor, listing icon, unified logs, My Dash, parking-brake indicator, header, gauge captions, 6MT opt-in and gear text. They also simulate normal and denied Exit calls and reopen a drive log to verify the first charge reading. These are host tests, not Android window tests.
+
+The last command builds `build/NDash-0.4.11-unsigned.apk`; it does not sign or install it. The hand-written OEM declarations in `ndash/src/compile-stubs/` are compile-time only. The real optional interfaces are supplied by the head unit at runtime, not bundled into the APK.
+
+Check the six compiled launcher icons with `python3 tests/test_launcher_icons.py /path/to/build-tools/35.0.0/aapt build/NDash-0.4.11-unsigned.apk`. The PNGs are included; building the APK does not need image tools. To regenerate the icons after editing the [SVG master](docs/branding/ndash-icon.svg), use the optional `scripts/render-icons.py` with CairoSVG 2.9.1 (and its Cairo library) and Pillow 13.0.0.
 
 ## Compare against the signed release APK
 
-Check `NDash-0.4.6.apk` against `NDash-0.4.6.sha256`. Compare against the matching signed APK (Android build 40), not a different app or build. Then run with Python 3:
+If you have the matching signed APK (Android build 48), check `NDash-0.4.11.apk` against `NDash-0.4.11.sha256`. Then run with Python 3:
 
 ```sh
-python3 scripts/verify-apk.py build/NDash-0.4.6-unsigned.apk /path/to/NDash-0.4.6.apk
+python3 scripts/verify-apk.py build/NDash-0.4.11-unsigned.apk /path/to/NDash-0.4.11.apk
 ```
 
 This compares the compiled manifest, DEX code, and resources byte-for-byte. It does not compare the APK signature or ZIP container metadata. Keep using the official signed APK or USB installer for normal installs and upgrades. Re-signing with a different key cannot replace the official APK in place.
@@ -30,8 +40,8 @@ This compares the compiled manifest, DEX code, and resources byte-for-byte. It d
 ## Package an already signed APK
 
 ```sh
-./scripts/package.sh /path/to/signed/NDash-0.4.6.apk
-python3 tests/test_package_compat.py build/bundles/one.ndash-0.4.6-nemesis-package.zip
+./scripts/package.sh /path/to/signed/NDash-0.4.11.apk
+python3 tests/test_package_compat.py build/bundles/one.ndash-0.4.11-nemesis-package.zip
 ```
 
 The packager checks the app ID, version, launch activity, API 19 signature, and embedded icon. It writes the inner NEMESIS package, USB bundle, APK, and SHA-256 manifest under `build/bundles/`; it does not access a signing key. This packages the app for an already configured NEMESIS head unit and does not install or modify firmware.
@@ -42,7 +52,7 @@ Signed Android checks use a dedicated emulator with synthetic readings. Their in
 
 ```sh
 python3 tests/test_dashboard_header.py
-python3 tests/test_package_outputs.py /path/to/signed/NDash-0.4.6.apk
+python3 tests/test_package_outputs.py /path/to/signed/NDash-0.4.11.apk
 ./scripts/build-radio.sh
 python3 scripts/verify-apk.py build/NDash-Settings-1.0.0-unsigned.apk /path/to/signed/NDash-Settings-1.0.0.apk
 ./scripts/package-radio.sh /path/to/signed/NDash-Settings-1.0.0.apk

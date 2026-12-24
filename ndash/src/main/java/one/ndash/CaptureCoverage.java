@@ -9,7 +9,6 @@ final class CaptureCoverage {
     private static final String HEALTH = "# health,elapsed_ms,oil_state,coolant_state,oil_age_ms,coolant_age_ms,basic_age_ms,power_age_ms,thermal_age_ms,gear_age_ms,chassis_age_ms,mode_age_ms\n";
     private static final String PROFILE = "# capability,name,observed\n";
     private static final String CADENCE = "# cadence,source,count,first_ms,last_ms,min_interval_ms,max_interval_ms,tail_ms,longest_quiet_ms,intervals_ge_1s,intervals_ge_10s\n";
-    private static final String LENGTHS = "# shape,source,bytes,count\n";
     private final StringBuilder snapshots = new StringBuilder();
     private long lastSnapshot = -1;
     private int snapshotCount, both, onlyOil, onlyCoolant, neither, unknownMode;
@@ -17,7 +16,7 @@ final class CaptureCoverage {
     private int shortGear, longGear, otherGear;
     private TemperatureSamples thermal = TemperatureSamples.EMPTY;
 
-    private static class Timing {
+    static class Timing {
         int count, second, ten;
         long first = -1, last = -1, longest = -1, shortest = Long.MAX_VALUE;
         void observe(long t) {
@@ -42,7 +41,7 @@ final class CaptureCoverage {
         }
     }
 
-    private static final class Channel extends Timing {
+    static final class Channel extends Timing {
         float low, high, previous;
         int changes;
         boolean add(long t, float value) {
@@ -78,16 +77,16 @@ final class CaptureCoverage {
             chassis = new Timing(), mode = new Timing(), polls = new Timing();
     private final Timing[] sources = {basic,power,temp,gear,chassis,mode,polls};
     private static final String[] SOURCES = {"sampled_hscan","power","thermal","gear","chassis","mode_event","logger_poll"};
-    // No bytes are retained. Lengths beyond 64 share one overflow bucket; -1 = not supplied.
-    private final int[][] shapes = new int[4][67];
-    private void shape(int source, int length) { shapes[source][length < 0 ? 0 : length > 64 ? 66 : length + 1]++; }
+    private final PacketChanges packets = new PacketChanges();
+    void appendActivity(StringBuilder out, long end) { SignalActivity.appendCallbacks(out, sources, signals, end); }
+    void appendPacketChanges(StringBuilder out) { packets.appendTo(out, true); }
 
-    void power(long t, Frame frame, int bytes) {
-        power.observe(t); shape(0,bytes);
+    void power(long t, Frame frame, int bytes, byte[] packet) {
+        power.observe(t); packets.observe(PacketChanges.POWER, bytes, packet);
         rpm.add(t,frame.get(RPM)); boost.add(t,frame.get(BOOST));
     }
-    void temperatures(long t, Frame frame, int bytes) {
-        temp.observe(t); shape(1,bytes);
+    void temperatures(long t, Frame frame, int bytes, byte[] packet) {
+        temp.observe(t); packets.observe(PacketChanges.THERMAL, bytes, packet);
         thermal = thermal.accept(frame,t);
         boolean a = oil.add(t,frame.get(OIL_TEMP)), b = coolant.add(t,frame.get(COOLANT_TEMP));
         if (a && b) both++;
@@ -95,14 +94,14 @@ final class CaptureCoverage {
         else if (b) onlyCoolant++;
         else neither++;
     }
-    void gear(long t, int bytes) {
-        gear.observe(t); shape(2,bytes);
+    void gear(long t, int bytes, byte[] packet) {
+        gear.observe(t); packets.observe(PacketChanges.GEAR, bytes, packet);
         if (bytes == 19) shortGear++;
         else if (bytes == 41) longGear++;
         else otherGear++;
     }
-    void chassis(long t, Frame frame, int bytes) {
-        chassis.observe(t); shape(3,bytes);
+    void chassis(long t, Frame frame, int bytes, byte[] packet) {
+        chassis.observe(t); packets.observe(PacketChanges.CHASSIS, bytes, packet);
         longitudinal.add(t,frame.get(G_LONGITUDINAL)); lateral.add(t,frame.get(G_LATERAL));
     }
     void mode(long t, boolean known) {
@@ -168,7 +167,7 @@ final class CaptureCoverage {
     }
     static boolean present(String s) {
         return s.contains("\n" + SIGNAL) && s.contains("\n" + HEALTH) && s.contains("\n" + PROFILE)
-                && s.contains("\n" + CADENCE) && s.contains("\n" + LENGTHS) && s.contains("\n" + GETTER);
+                && s.contains("\n" + CADENCE) && s.contains("\n" + PacketChanges.SHAPES) && s.contains("\n" + GETTER);
     }
     String summary() {
         StringBuilder received=new StringBuilder(), missing=new StringBuilder();
@@ -207,11 +206,7 @@ final class CaptureCoverage {
             c.timing(out,end,true);
             out.append(',').append(c.second).append(',').append(c.ten).append('\n');
         }
-        out.append(LENGTHS);
-        for (int i=0; i<shapes.length; i++) for (int j=0; j<shapes[i].length; j++) {
-            if (shapes[i][j] != 0) out.append("shape,").append(SOURCES[i+1]).append(',')
-                    .append(j == 0 ? "unknown" : j == 66 ? "65+" : Integer.toString(j-1)).append(',').append(shapes[i][j]).append('\n');
-        }
+        packets.appendTo(out, false);
         out.append(GETTER);
         for (int i=0; i<GETTERS.length; i++) for (FactoryGetter.Status status : FactoryGetter.Status.values()) {
             int n = getterCounts[i][status.ordinal()];

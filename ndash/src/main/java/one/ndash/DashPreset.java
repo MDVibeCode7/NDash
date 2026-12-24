@@ -29,12 +29,6 @@ final class DashPreset {
     }
 
     static DashPreset fromLook(String code) {
-        if (code == null || code.length() > LookCode.MAX_LENGTH) return null;
-        // Keep ordinary clipboard whitespace, but not e.g. a NUL that String.trim would drop.
-        for (int i = 0; i < code.length(); i++) {
-            char c = code.charAt(i);
-            if ((c < ' ' || c > '~') && c != '\t' && c != '\r' && c != '\n') return null;
-        }
         LookCode.Look look = LookCode.decode(code, value -> canonicalCanvas(value) != null);
         return look == null ? null : new DashPreset(Kind.LOOK, look, canonicalCanvas(look.canvas), code.trim());
     }

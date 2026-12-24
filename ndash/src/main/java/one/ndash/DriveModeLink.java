@@ -57,8 +57,28 @@ final class DriveModeLink {
     }
 
     synchronized Last remember(long now) {
-        return current(now) == null ? null : new Last(mode, receiptNs, now);
+        if (current(now) != null) return new Last(mode, receiptNs, now);
+        // Another pause before first RPM: pass the same handoff on, not a new lease.
+        if (pending == null || now < enabledNs / 1_000_000L || now - pending.pausedAtMs >= RETURN_WINDOW_MS) return null;
+        return pending;
     }
+
+    // A radio can be registering before it has a profile. Give it one more chance
+    // with a live engine feed, even if the badge is showing a previous session's mode.
+    private enum Retry { AVAILABLE, QUEUED, DISPATCHED }
+    private Retry retry = Retry.AVAILABLE;
+    synchronized boolean reserveRetry(long now, long rpmNs) {
+        if (retry != Retry.AVAILABLE || rpmNs < enabledNs || now - enabledNs / 1_000_000L < 500 || !needsRead()) return false;
+        retry = Retry.QUEUED;
+        return true;
+    }
+
+    // A queued task prevents duplicate posts. Only starting a reader spends the retry.
+    synchronized void finishRetry(boolean dispatched) {
+        if (retry == Retry.QUEUED) retry = dispatched ? Retry.DISPATCHED : Retry.AVAILABLE;
+    }
+
+    synchronized boolean needsRead() { return receiptNs < enabledNs; }
 
     // A startup read is display-only. Never advance the ordering fence for real callbacks:
     // an event received just before the read can still be waiting on the session lock.

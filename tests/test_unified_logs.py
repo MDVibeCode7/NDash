@@ -17,7 +17,18 @@ class UnifiedLogsTest(unittest.TestCase):
             self.assertNotIn(old, activity)
         self.assertIn('openOctaneLearning()', activity)
         self.assertIn('OctanePreview.LivePanel', activity)
-        self.assertIn('ADVANCED LOGS V7', activity)
+        self.assertIn('ADVANCED LOGS V9', activity)
+        self.assertIn('AdvancedLog.isV8(gearFeedback.text())', activity)
+        self.assertIn('AdvancedLog.isV9(gearFeedback.text())', activity)
+        self.assertIn('Review Advanced Logs V8', activity)
+        self.assertIn('Review Advanced Logs V9', activity)
+        self.assertIn('Advanced Logs V9', (src / 'SignalPanel.java').read_text())
+        self.assertEqual(activity.count('DeepInventory.collect('), 1)
+        capture = activity.split('private void confirmAdvanced()', 1)[1].split('private void openOctaneLog(', 1)[0]
+        self.assertLess(capture.index('I accept · Start'), capture.index('gearFeedback.startAdvanced('))
+        self.assertLess(capture.index('gearFeedback.startAdvanced('), capture.index('OCTANE_NAMES.execute('))
+        self.assertLess(capture.index('OCTANE_NAMES.execute('), capture.index('DeepInventory.collect('))
+        self.assertIn('token.inventory(names, CaptureCandidates.scan(loader), discovery, deep,', capture)
 
     def test_every_report_has_the_same_review_and_export_boundary(self):
         activity = (src / 'NDashActivity.java').read_text()
@@ -28,6 +39,13 @@ class UnifiedLogsTest(unittest.TestCase):
         self.assertNotIn('gearControlsAllowed()', report_guard)
         self.assertIn('gearUsb.saveReport(', activity)
         self.assertNotIn('gearUsb.save(report,', activity)
+
+    def test_review_uses_display_text_but_exports_the_original(self):
+        activity = (src / 'NDashActivity.java').read_text()
+        review = activity.split('private void showGearReview(', 1)[1].split('private static String archiveLabel(', 1)[0]
+        self.assertIn('style.label(gearPreview.displayPage(gearPreviewPage),', review)
+        self.assertIn('String report = gearFeedback.text();', review)
+        self.assertIn('saveGearReportToUsb(report)', review)
 
     def test_late_file_results_do_not_replace_another_dialog(self):
         activity = (src / 'NDashActivity.java').read_text()

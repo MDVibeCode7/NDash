@@ -67,7 +67,7 @@ final class SignalInventory {
         {"HSCAN", "getFuelLevel", "getFuelDispLvl"},
         {"HSCAN", "getCurrentFuelEconomy", "get10sFuelEconomy", "getAvgFuel"},
         {"HSCAN", "getEngineRunningTime"}, {"HSCAN", "getEngineOilStatus"},
-        {"BCM", "getBatSoc_M", "getBatSocSegment"},
+        {"BCM", "getBatSoc_M", "getBatSocSegment", "getSocStatus"},
         // V4: signatures only, still using the original eight optional interfaces.
         {"HSCAN", "getGearPosition", "getGearType", "getEngineType", "getEngineChr", "getEngineSpeed", "getRPM",
                 "getBoostPressure", "getOilTemperature", "getCoolantTemperature", "getFuelConsumption", "getFuelRate"},

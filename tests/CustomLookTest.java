@@ -41,17 +41,38 @@ public final class CustomLookTest {
                 && cyan.stripeInk(DashboardTheme.RpmStripe.CELLS - 1) == cyan.accent,
                 "the custom low ink is independent of the separately drawn high-RPM band");
         require(cyan.headerPalette() == cyan, "custom header gets the same legible colors as the body");
+        checkTileText(defaults);
         int[] extremes = {0, 0xffffff, 0x777777, 0x7f7f7f, 0xff0000, 0xff00ff, 0x0000ff, 0xffff00, 0x00ffff};
         for (int bg : extremes) for (int panel : extremes) for (int accent : extremes) checkContrast(bg, panel, accent);
         Random r = new Random(40);
         for (int i = 0; i < 1800; i++) checkContrast(r.nextInt(1 << 24), r.nextInt(1 << 24), r.nextInt(1 << 24));
-        System.out.println("PASS: custom palette preserves presets/alert roles, exact local save/reset, arbitrary colors and readable text on light/dark extremes.");
+        System.out.println("PASS: custom palette preserves presets/alert roles, exact local save/reset, arbitrary colors and readable tile accents on light/dark extremes.");
+    }
+
+    private static void checkTileText(CustomLook defaults) {
+        CustomLook dark = defaults.with(CustomLook.Channel.BACKGROUND, 0);
+        CustomLook light = defaults.with(CustomLook.Channel.BACKGROUND, 0xffffff);
+        DashboardPalette black = dark.with(CustomLook.Channel.PANEL, 0).palette();
+        DashboardPalette white = light.with(CustomLook.Channel.PANEL, 0xffffff).palette();
+        require(black.tileText(0xffa4d4ff) == 0xffa4d4ff && black.tileText(0xffffc264) == 0xffffc264,
+                "keep Ice and Amber distinct on black instead of replacing both with white");
+        require(white.tileText(0xff145987) == 0xff145987 && white.tileText(0xff875004) == 0xff875004,
+                "keep Ice and Amber distinct on white instead of replacing both with black");
+        // First passing blends toward white and black, even when the original fails 3:1.
+        require(dark.with(CustomLook.Channel.PANEL, 0x404040).palette().tileText(0xffff364b) == 0xffff8793,
+                "lighten red only enough to read the peak on the dark panel");
+        require(light.with(CustomLook.Channel.PANEL, 0x909090).palette().tileText(0xff145987) == 0xff0a2c43,
+                "darken Ice only enough to read the digits on the light panel");
     }
 
     private static void checkContrast(int bg, int panel, int accent) {
         DashboardPalette p = CustomLook.defaults(DashboardTheme.N_SLATE).with(CustomLook.Channel.BACKGROUND, bg)
                 .with(CustomLook.Channel.PANEL, panel).with(CustomLook.Channel.ACCENT, accent).palette();
         require(p.custom && p.background == (0xff000000 | bg), "background must remain as chosen");
+        int requested = 0xff000000 | accent;
+        int tile = p.tileText(requested);
+        require(contrast(tile, p.panel) >= 4.5, "tile text must contrast with the resolved panel");
+        require(contrast(requested, p.panel) < 4.5 || tile == requested, "keep readable tile ink verbatim");
         for (int surface : new int[]{p.background, p.panel}) {
             for (int ink : new int[]{p.text, p.dim, p.accent, p.recording(), p.selectorInk(true), p.selectorInk(false)}) {
                 require(contrast(ink, surface) >= 4.5 - 1e-8, "unreadable foreground/surface: " + Integer.toHexString(ink) + "/" + Integer.toHexString(surface));

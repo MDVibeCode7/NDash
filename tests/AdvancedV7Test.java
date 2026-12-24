@@ -45,7 +45,9 @@ public final class AdvancedV7Test {
                 && data.contains("\nrail_pressure_sampled=no\n") && AdvancedLog.complete(data), "discovery persisted as metadata only");
         require(!AdvancedLog.complete(data.replace("# discovery,", "# lost,")), "missing discovery");
         require(!AdvancedLog.complete(data.replace("# capability,", "\n# note\n" + body + "# capability,")), "stray discovery row");
-        require(!AdvancedLog.complete(data.replace("Log v7", "Log v6").replace("end advanced v7", "end advanced v6")),"no V7-as-V6");
+        String legacy = AdvancedV8Test.v7(data);
+        require(AdvancedLog.complete(legacy), "legacy V7 discovery");
+        require(!AdvancedLog.complete(legacy.replace("Log v7", "Log v6").replace("end advanced v7", "end advanced v6")),"no V7-as-V6");
         VehicleDiscovery missing = new VehicleDiscovery();
         String names=SignalInventory.collect(Radio.class.getClassLoader(), missing);
         String unavailable = report(missing);
@@ -268,7 +270,7 @@ public final class AdvancedV7Test {
         reject(data,"hscan_mean_round_gap_ms=1", "hscan_mean_round_gap_ms=0");
         reject(data,"hscan_mean_round_gap_ms=1", "hscan_mean_round_gap_ms=1\nhscan_mean_round_gap_ms=1");
         reject(data,"listener_session_attempts_at_snapshot=", "listener_session_attempts_at_snapshot=6");
-        String earlier = data.replaceAll("(?m)^(hscan_(mean_|charge_)|listener_session_attempts_at_snapshot=).*\\n", "");
+        String earlier = AdvancedV8Test.v7(data).replaceAll("(?m)^(hscan_(mean_|charge_)|listener_session_attempts_at_snapshot=).*\\n", "");
         require(AdvancedLog.complete(earlier) && !AdvancedLog.summary(earlier).contains("Mean round gap"),
                 "older V7 without optional pacing metrics");
         require(AdvancedLog.summary(data).contains("Mean round gap 1 ms") && AdvancedLog.summary(data).contains("delivery age 3 ms"),
@@ -320,7 +322,7 @@ public final class AdvancedV7Test {
         a.inventory(SignalInventory.collect(Radio.class.getClassLoader()),101);
         g.stop(102,GearFeedback.End.USER);
         String report = g.text();
-        require(report.startsWith("NDash Advanced Log v7\n") && AdvancedLog.complete(report),"one valid V7 report");
+        require(report.startsWith("NDash Advanced Log v9\n") && AdvancedLog.complete(report),"one valid V9 report");
         require(report.contains("\nfuel_rail_pressure=not_checked\n"),"unfinished discovery isn't a negative");
         System.out.println("PASS: V7 discovery");
     }

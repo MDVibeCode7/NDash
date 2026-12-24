@@ -44,6 +44,7 @@ final class AdvancedV3Test {
         public String getEngineOilStatus() { throw new AssertionError(); }
         public double getCurrentFuelEconomy() { throw new AssertionError(); }
         public int getBatSoc_M() { throw new AssertionError(); }
+        public int getSocStatus() { throw new AssertionError(); }
         public int getBatSocSegment() { throw new AssertionError(); }
         public long getPhoneNumber() { throw new AssertionError(); }
     }
@@ -55,6 +56,7 @@ final class AdvancedV3Test {
                 && s.contains("getEngineRunningTime(args:1):int") && s.contains("getEngineOilStatus():other")
                 && !s.contains("Phone") && !s.contains("BatSoc_M():"), "declarations only on selected existing interfaces");
         String bcm=SignalInventory.inspect(Declarations.class.getClassLoader(),Declarations.class.getName(),null,"BCM");
+        require(bcm.contains("getSocStatus():int"), "BCM body bus charge declaration not listed");
         require(bcm.contains("getBatSoc_M():int") && bcm.contains("getBatSocSegment():int") && !bcm.contains("getFuelLevel():"),"alternate charge declarations");
         require(names.result(5).contains("getFuelLevel():int") && names.result(6).contains("():double")
                 && names.result(7).contains("args:1") && names.result(8).contains("other"), "check lists shapes not values");
@@ -99,10 +101,10 @@ final class AdvancedV3Test {
         String s=g.text();
         require(s.contains("\nshift,100,12,3,3,8,1\nshift,101,12,3,2,8,1\nshift,110,12,2,2,8,1\nshift,120,12,2,2,8,0\nshift,130,5,2,2,8,1\n"), "sub-poll selector transitions and both DCT flags missing");
         require(s.contains("\nshift_rows=6\n") && s.contains("\nselector12_callbacks=4\n") && !s.contains(",M2,"), "unknown isn't a display label");
-        require(s.startsWith("NDash Advanced Log v7\n") && AdvancedLog.complete(s) && AdvancedLog.summary(s).contains("Code 12: 4"),"v3 summary");
+        require(s.startsWith("NDash Advanced Log v9\n") && AdvancedLog.complete(s) && AdvancedLog.summary(s).contains("Code 12: 4"),"v3 summary");
         String old="NDash Advanced Log v2\n# mode,elapsed_ms,raw,decoded\nmode,3,6,N\n"+AdvancedLog.COLUMNS+"\n# end advanced v2\n";
         require(AdvancedLog.complete(old) && AdvancedLog.history(old).contains("Code 6") && !AdvancedLog.complete(old.replace("Log v2","Log v3")),"exact V2 recovery");
-        require(!AdvancedLog.complete(s.replace("end advanced v7", "end advanced v2")),"mixed footer");
+        require(!AdvancedLog.complete(s.replace("end advanced v9", "end advanced v2")),"mixed footer");
         g.discard(); AdvancedLog foreign=AdvancedLogTest.start(g,"other",2000);
         p[19]=12; foreign.gear(2010,p); foreign.poll(2012,EMPTY,-1,0,0);
         g.stop(2020,GearFeedback.End.USER);

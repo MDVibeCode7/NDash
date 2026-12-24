@@ -221,7 +221,7 @@ final class AdvancedLogTest {
                 throw new AssertionError("must abort on lost Park"); }
             catch (GearUsbExport.Unavailable expected) { require(usb.toFile().list().length==0,"remove interrupted file"); }
             String name=dest.saveAdvanced(text,()->null,()->{});
-            require(name.startsWith("NDash-advanced-") && Arrays.equals(Files.readAllBytes(usb.resolve(name)),text.getBytes(StandardCharsets.UTF_8)),"USB name/readback");
+            require(name.startsWith("NDash-advanced-v9-") && Arrays.equals(Files.readAllBytes(usb.resolve(name)),text.getBytes(StandardCharsets.UTF_8)),"USB name/readback");
             store.discard();
             require(store.load()==null && Files.exists(usb.resolve(name)),"private discard only");
             System.out.println("PASS: 2400 samples, private recovery, lease cancellation and byte-exact advanced USB export.");

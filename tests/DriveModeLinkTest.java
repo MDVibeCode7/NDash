@@ -73,7 +73,26 @@ public final class DriveModeLinkTest {
         System.out.println("PASS: 6 Home/resume modes, silence, original age, priority and delayed-feed denial.");
     }
 
+    private static void interruptedReturn() {
+        DriveModeLink live = new DriveModeLink(0);
+        live.report(2, 100_000_000L);
+        DriveModeLink.Last eco = live.remember(500);
+        DriveModeLink interrupted = new DriveModeLink(1_000_000_000L, eco);
+        interrupted.report(15, 1_001_000_000L);
+        DriveModeLink.Last again = interrupted.remember(1100);
+        check(again == eco, "a second pause before any RPM must not erase Eco or refresh its age");
+        DriveModeLink back = new DriveModeLink(2_000_000_000L, again);
+        check(back.current(2001) == null, "no assumed mode before fresh power");
+        back.heartbeat(2002);
+        check(back.current(2003) == DriveModeLink.Mode.ECO, "Eco survives an interrupted return");
+        DriveModeLink expired = new DriveModeLink(300_100_000_000L, again);
+        check(expired.remember(300500) == null, "rapid pauses cannot extend the five-minute limit");
+        check(interrupted.remember(3500) == null, "a silent session cannot forward pending memory indefinitely");
+        System.out.println("PASS: interrupted Home return preserves Eco without renewing its age.");
+    }
+
     public static void main(String[] args) {
+        interruptedReturn();
         holdWhileConnected();
         resumeAfterHome();
         DriveModeLink startup = new DriveModeLink(1_000_000L);

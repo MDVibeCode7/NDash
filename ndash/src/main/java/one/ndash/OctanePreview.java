@@ -49,8 +49,8 @@ final class OctanePreview {
             readings = new Reading[]{
                     new Reading(row, style, units, Metric.SPEED, "SPEED", "HSCAN", 0),
                     new Reading(row, style, units, Metric.RPM, "ENGINE SPEED", "N Mode", 6),
-                    new Reading(row, style, units, Metric.BOOST, "BOOST ESTIMATE", "Scale unverified", 6),
-                    new Reading(row, style, units, Metric.PEDAL_INPUT, "RAW PEDAL", "Not a percentage", 6)
+                    new Reading(row, style, units, Metric.BOOST, "BOOST ESTIMATE", null, 6),
+                    new Reading(row, style, units, Metric.PEDAL_INPUT, "RAW PEDAL", null, 6)
             };
             style.below(panel, row, 6, -2);
             style.below(body, panel, 6, -2);
@@ -67,7 +67,7 @@ final class OctanePreview {
         final TextView value, freshness;
         private float last = Float.NaN;
 
-        Reading(LinearLayout row, DashStyle style, DashboardUnits units, Metric metric, String title, String qualifier, int gap) {
+        Reading(LinearLayout row, DashStyle style, DashboardUnits units, Metric metric, String title, String source, int gap) {
             this.metric = metric;
             this.unit = units.get(metric);
             LinearLayout card = style.panel(8);
@@ -75,7 +75,7 @@ final class OctanePreview {
             freshness = style.label("No sample", 13, style.theme.dim);
             style.below(card, style.title(title, 13), 0, -2);
             style.below(card, value, 2, 31);
-            style.below(card, style.label(qualifier, 13, style.theme.dim), 1, -2);
+            if (source != null) style.below(card, style.label(source, 13, style.theme.dim), 1, -2);
             style.below(card, freshness, 2, -2);
             style.share(row, card, 1, gap, -2);
         }

@@ -22,7 +22,37 @@ final class FactoryGetterTest {
                 "known Park status supports boolean getters on compatible builds");
         require(FactoryGetter.bind(LocalService.class, "getGearPStatus", false).read(source, 500).status == Status.UNSUPPORTED_TYPE,
                 "do not reinterpret a boolean as a battery charge or raw gear value");
+        handbrake();
         System.out.println("NDash named factory getter type, denied/missing, and transient failure recovery checks passed.");
+    }
+
+    private static void handbrake() {
+        Lever lever = new Lever();
+        FactoryGetter getter = FactoryGetter.bindHandbrake(Lever.class);
+        require(getter.read(lever, 0).raw == 0, "released");
+        lever.applied = true;
+        require(getter.read(lever, 10).raw == 1, "applied even when EPB stays at zero");
+        lever.fault = true;
+        require(getter.read(lever, 20).status == Status.FAILED && Float.isNaN(getter.read(lever, 21).raw),
+                "do not return a previously applied handbrake after a read failure");
+        require(FactoryGetter.bindHandbrake(LocalService.class).read(null, 0).status == Status.NOT_EXPOSED,
+                "do not substitute transmission Park when lever is unavailable");
+        for (Class<?> type : new Class<?>[]{StaticLever.class, WrongType.class}) {
+            require(FactoryGetter.bindHandbrake(type).read(null, 0).status == Status.UNSUPPORTED_TYPE,
+                    "only the observed zero-argument instance int getter is valid");
+        }
+    }
+
+    public static final class StaticLever { public static int getParkingBrakeStatus() { throw new AssertionError(); } }
+    public static final class WrongType { public boolean getParkingBrakeStatus() { throw new AssertionError(); } }
+    public static final class Lever {
+        boolean applied, fault;
+        public int getEPBStatus() { return 0; }
+        public int getParkingBrakeStatus(int unused) { throw new AssertionError(); }
+        public int getParkingBrakeStatus() {
+            if (fault) throw new IllegalStateException();
+            return applied ? 1 : 0;
+        }
     }
 
     public static final class LocalService {

@@ -13,7 +13,8 @@ final class GaugeArt {
     private final Path path = new Path();
     private final RectF box = new RectF();
     private final DashboardPalette colors;
-    private final int accent;
+    private int accent;
+    private MyDashArt design;
     private final float dp;
 
     GaugeArt(DashStyle style, int signal) {
@@ -21,6 +22,20 @@ final class GaugeArt {
         accent = signal;
         dp = style.dp(10) / 10f;
         pen.setTextAlign(Paint.Align.CENTER);
+    }
+
+    // A configured tile temporarily borrows the shared pens. Never leak its colour into another tile or icon.
+    void draw(Canvas c, Face face, float w, float h, float level, boolean signed,
+              String number, String unit, String reading, MyDashArt design) {
+        int original = accent;
+        this.design = design;
+        if (design != null) accent = design.accent;
+        try {
+            draw(c, face, w, h, level, signed, number, unit, reading);
+        } finally {
+            this.design = null;
+            accent = original;
+        }
     }
 
     /** Level is normalized in base units, NaN means no sample. Signed scales start at center. */
@@ -43,8 +58,66 @@ final class GaugeArt {
 
     // Picker icons only: isolated artwork, no frame, unit or data source.
     void icon(Canvas c, Face face, float w, float h) {
+        if (w <= 0 || h <= 0) return;
         float x = w * .5f, y = h * .5f, r = Math.min(x, y) * .9f;
         switch (face) {
+            case AUTO:
+                arc(c, x-r, y-r, x+r, y+r, 145, 250, dp*2, 0, .71f);
+                label(c, "A", x, y, r, r, false);
+                break;
+            case PIT_BOARD:
+                for (int i = -1; i <= 1; i += 2) {
+                    float dx = x + i*r*.67f;
+                    fill(colors.track);
+                    c.drawRect(dx-r*.6f, y-r, dx+r*.6f, y+r, pen);
+                    fill(accent);
+                    c.drawRect(dx-r*.5f, y+r*.80f, dx+r*.5f, y+r*.92f, pen);
+                    label(c, "8", dx, y, r, r*1.42f, false);
+                }
+                break;
+            case PEAK_BAR: case BALANCE:
+                fill(colors.track);
+                c.drawRect(0, h*.35f, w, h*.65f, pen);
+                fill(accent);
+                c.drawRect(face == Face.BALANCE ? x : 0, h*.35f, w*.73f, h*.65f, pen);
+                line(colors.text, dp*2);
+                float mark = face == Face.BALANCE ? x : w*.86f;
+                c.drawLine(mark, h*.17f, mark, h*.83f, pen);
+                break;
+            case TRACE:
+                line(colors.border, dp);
+                c.drawLine(0, h*.90f, w, h*.90f, pen);
+                line(accent, dp*2);
+                path.rewind();
+                path.moveTo(0, h*.70f);
+                path.lineTo(w*.23f, h*.38f);
+                path.lineTo(w*.43f, h*.62f);
+                path.lineTo(w*.72f, h*.15f);
+                path.lineTo(w*.95f, h*.41f);
+                c.drawPath(path, pen);
+                break;
+            case RACE_TACH:
+                float pitch = w/14;
+                for (int i = 0; i < 13; i++) {
+                    line(i < 9 ? accent : colors.track, pitch*.64f);
+                    c.drawLine((i+.5f)*pitch, h*.88f, (i+1)*pitch, h*(.65f - .04f*i), pen);
+                }
+                break;
+            case REV_LAMPS:
+                for (int i = 0; i < 8; i++) {
+                    fill(i == 3 || i == 4 ? colors.track : accent);
+                    c.drawCircle((i+.5f)*w/8, y, Math.min(r*.5f, w*.047f), pen);
+                }
+                break;
+            case G_TRACE:
+                line(colors.dim, dp);
+                c.drawCircle(x, y, r, pen);
+                c.drawCircle(x, y, r*.5f, pen);
+                c.drawLine(x-r, y, x+r, y, pen);
+                c.drawLine(x, y-r, x, y+r, pen);
+                fill(accent);
+                c.drawCircle(x+r*.41f, y-r*.49f, r*.21f, pen);
+                break;
             case DIGITAL:
                 fill(accent);
                 c.drawRect(0, h*.12f, dp*2, h*.88f, pen);
@@ -102,6 +175,7 @@ final class GaugeArt {
         pen.setTextSize(Math.min(size, dp * (small ? 17 : 54)));
         float px = pen.measureText(s);
         if (px > width) pen.setTextSize(pen.getTextSize() * width / px);
+        if (!small && design != null) pen.setTextSize(pen.getTextSize() * design.scale);
         pen.getFontMetrics(font);
         c.drawText(s, x, y - (font.ascent + font.descent) * .5f, pen);
     }
@@ -121,6 +195,7 @@ final class GaugeArt {
         }
         float unitSpace = unit.isEmpty() ? 0 : Math.min(dp*72, Math.min(w * .26f, h * 1.4f));
         float scale = Math.min(Math.min(68*dp, h*.73f), (w-unitSpace)/(span+.10f));
+        if (design != null) scale *= design.scale;
         float x = (w - unitSpace - scale*span)*.5f;
         int save = c.save();
         c.translate(x+scale*.06f, h*.48f-scale*.50f);
@@ -146,7 +221,8 @@ final class GaugeArt {
             c.translate(.76f,0);
         }
         c.restoreToCount(save);
-        label(c,unit,x+span*scale+unitSpace*.5f,h*.68f,unitSpace*.94f,scale*.46f,true);
+        float suffix = design == null ? scale*.46f : Math.max(scale*.46f, Math.min(dp*8,h*.4f));
+        label(c,unit,x+span*scale+unitSpace*.5f,h*.68f,unitSpace*.94f,suffix,true);
     }
 
     private static boolean lit(float pos, float origin, float level) {
@@ -193,6 +269,7 @@ final class GaugeArt {
             line(colors.dim,dp);
             c.drawLine(w*.5f,top,w*.5f,bottom,pen);
         }
+        if (design != null) design.railMarks(c, w, top, bottom);
         if (Float.isNaN(level)) return;
         float x=w*level;
         if (face == Face.RULER) {
@@ -219,7 +296,12 @@ final class GaugeArt {
             if (!Float.isNaN(level)) {
                 line(colors.text,dp*2);c.drawLine(0,y,bar,y,pen);c.drawLine(w-bar,y,w,y,pen);
             }
-            label(c,value,w*.5f,h*.49f,w-bar*2-dp*8,h*.7f,false);
+            if (design != null) {
+                twinMark(c, w, bar, h - inset - range * design.low);
+                twinMark(c, w, bar, h - inset - range * design.high);
+            }
+            float gap = design == null ? dp*8 : Math.min(dp*8, w*.06f);
+            label(c,value,w*.5f,h*.49f,w-bar*2-gap,h*.7f,false);
         } else {
             float x=w*.15f, half=Math.min(w*.055f,dp*16);
             fill(colors.track);c.drawRect(x-half,inset,x+half,h-inset,pen);
@@ -233,6 +315,12 @@ final class GaugeArt {
             }
             label(c,value,w*.63f,h*.5f,w*.70f,h*.55f,false);
         }
+    }
+
+    private void twinMark(Canvas c, float w, float bar, float y) {
+        if (Float.isNaN(y)) return;
+        design.mark(c, 0, y, bar, y);
+        design.mark(c, w - bar, y, w, y);
     }
 
     private void arc(Canvas c, float left, float top, float right, float bottom, float start,
@@ -264,8 +352,9 @@ final class GaugeArt {
             fill(colors.text);c.drawCircle(x+r,y,r*.083f,pen);
             fill(accent);c.drawCircle(x+r,y,r*.044f,pen);c.restoreToCount(save);
         }
+        if (design != null) design.radialMarks(c, x, y, r, start, travel);
         label(c,number,x,y-r*.10f,r*1.36f,r*.60f,false);
-        label(c,unit,x,y+r*.39f,r*1.05f,r*.27f,true);
+        label(c,unit,x,y+r*.39f,r*1.05f,r*(design == null ? .27f : .33f),true);
     }
 
     private void needle(Canvas c, float w, float h, float level, String value) {
@@ -301,7 +390,22 @@ final class GaugeArt {
             float t=level*8-i;
             if (t>=0 && t<=1) { fill(colors.text);c.drawCircle(sx+dx*t,sy+dy*t,weight*.85f,pen); }
         }
+        if (design != null) {
+            hexMark(c, x, width, h, design.low);
+            hexMark(c, x, width, h, design.high);
+        }
         label(c,value,w*.5f,h*.50f,width*.70f,h*.47f,false);
+    }
+
+    private void hexMark(Canvas c, float left, float w, float h, float pos) {
+        if (Float.isNaN(pos)) return;
+        int segment = Math.min(7, (int)(pos * 8)), j = segment * 4;
+        float f = pos * 8 - segment;
+        float x = left + w * (OUTLINE[j] + f * (OUTLINE[j + 2] - OUTLINE[j]));
+        float y = h * (OUTLINE[j + 1] + f * (OUTLINE[j + 3] - OUTLINE[j + 1]));
+        float d = Math.min(5 * dp, h * .055f);
+        if (segment == 1 || segment == 2 || segment == 5 || segment == 6) design.mark(c, x - d, y, x + d, y);
+        else design.mark(c, x, y - d, x, y + d);
     }
 
     private void pod(Canvas c, float w, float h, float origin, float level, String number, String unit) {
@@ -316,6 +420,7 @@ final class GaugeArt {
             save=c.save();c.translate(x,y);c.rotate(105+150*level);line(colors.text,r*.05f);
             c.drawLine(r*.52f,0,r*1.12f,0,pen);c.restoreToCount(save);
         }
+        if (design != null) design.radialMarks(c, x, y, r, 105, 150);
         label(c,number,(x+w)*.5f,h*.41f,(w-x)*.92f,h*.54f,false);
         label(c,unit,(x+w)*.5f,h*.78f,(w-x)*.9f,h*.19f,true);
     }

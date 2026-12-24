@@ -104,8 +104,8 @@ public final class AdvancedV6Test {
     }
 
     private static void checkOutsideTable(String text, String row) {
-        String footer = "# end advanced v7\n";
-        require(GearReportStore.complete(text) && text.endsWith(footer), "valid V7 control");
+        String footer = "# end advanced v9\n";
+        require(GearReportStore.complete(text) && text.endsWith(footer), "valid V9 control");
         String name = row.substring(0, row.indexOf(','));
         int section = text.indexOf("# " + name + ",");
         int after = text.length() - footer.length();
@@ -156,7 +156,7 @@ public final class AdvancedV6Test {
             return;
         }
         String ca = capture(CA, BUILD);
-        require(ca.startsWith("NDash Advanced Log v7\n") && ca.endsWith("# end advanced v7\n"), "one versioned V7 report");
+        require(ca.startsWith("NDash Advanced Log v9\n") && ca.endsWith("# end advanced v9\n"), "one versioned V9 report");
         has(ca, "firmware="+BUILD); has(ca,"product="+CA); has(ca,"app_build=37");
         has(ca,"gear_evidence=matched_legacy_layout");
         require(ca.contains("\ngear_detail,1,41,5,") && ca.contains("\nshift,1,5,3,3,8,1\n"),"expanded gear always records beside core V5 traces");

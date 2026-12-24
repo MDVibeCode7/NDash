@@ -4,6 +4,7 @@ import configparser
 from pathlib import Path
 import struct
 import sys
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 PACKAGING = Path(__file__).resolve().parents[1] / "ndash/packaging"
@@ -25,9 +26,9 @@ def verify(raw):
     assert meta["os"] == "any", "Use NEMESIS's literal os=any"
     assert meta["models"] == "any", "Use NEMESIS's literal models=any"
     assert meta["id"] == APP and meta["type"] == "application" and meta["name"] == "NDash", "Expected regular NDash installer"
-    assert meta["package-version"] == "0.4.6", "Distinguish this update from its previous installable version"
-    assert meta["changelog"] == "Faster live gauge reads, adaptive pacing and V7 diagnostics"
-    assert all(s in meta["detailed-desc"] for s in ("Shift Lab", "Garage", "My Dash", "Share a Look", "Advanced Logs V7"))
+    assert meta["package-version"] == "0.4.11", "Distinguish this update from its previous installable version"
+    assert meta["changelog"] == "Build 48: Arm Drag in motion, 60-130 mph, 12V charge, handbrake"
+    assert all(s in meta["detailed-desc"] for s in ("Shift Lab", "Garage", "My Dash 2.0", "Share a Look", "Advanced Logs V9"))
     for key, limit in {"short-desc": 64, "changelog": 64, "detailed-desc": 256}.items():
         assert 0 < len(meta[key].encode("ascii")) <= limit, f"Invalid NEMESIS {key} length"
     assert meta["depends"] == "!one.ndash.striptrial", "Preserve the retired strip conflict check"
@@ -50,6 +51,10 @@ if __name__ == "__main__":
             assert icon == (PACKAGING / FAVICON).read_bytes(), "ZIP favicon must match the Store artwork"
     else:
         assert len(sys.argv) == 1, "Usage: test_package_compat.py [inner-nemesis-package.zip]"
+        manifest = ElementTree.parse(PACKAGING.parent / "src/main/AndroidManifest.xml").getroot()
+        android = "{http://schemas.android.com/apk/res/android}"
+        assert manifest.get(android + "versionCode") == "48", "Expected Android build 48"
+        assert manifest.get(android + "versionName") == "0.4.11", "Expected NDash 0.4.11"
         verify((PACKAGING / "NEMESIS.data").read_bytes())
         verify_icon((PACKAGING / FAVICON).read_bytes())
     print("PASS: app-only NEMESIS descriptor 1.2, valid embedded Store icon, unchanged filters and dependency conflict.")

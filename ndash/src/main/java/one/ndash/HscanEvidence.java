@@ -14,16 +14,18 @@ final class HscanEvidence {
         final int[] counts=new int[Status.values().length];
         int valid, invalid, changes;
         float low, high, previous;
+        long firstAt, lastAt;
         Field(String name) { this.name=name; }
-        void add(Status status, float value) {
+        void add(long at, Status status, float value) {
             if (status!=Status.VALUE) { counts[(status==null ? Status.NOT_SEEN : status).ordinal()]++; return; }
             if (Float.isNaN(value) || Float.isInfinite(value)) { invalid++; return; }
-            if (valid++==0) low=high=value;
+            if (valid++==0) { firstAt=at; low=high=value; }
             else {
                 if (previous!=value) changes++;
                 low=Math.min(low,value); high=Math.max(high,value);
             }
             previous=value;
+            lastAt=at;
         }
         void appendTo(StringBuilder out) {
             out.append("hscan_read,").append(name).append(',').append(valid).append(',').append(invalid);
@@ -39,6 +41,14 @@ final class HscanEvidence {
         for (int i=0; i<fields.length; i++) fields[i]=new Field(CHANNELS[i]);
     }
     static int channels() { return CHANNELS.length; }
+
+    static String channel(int index) { return CHANNELS[index]; }
+    void appendActivity(StringBuilder out, long start, long end) {
+        for (Field field : fields) {
+            out.append(SignalActivity.row("hscan",field.name,rounds,field.valid,field.changes,
+                    field.firstAt-start,field.lastAt-start,end));
+        }
+    }
 
     static boolean validRow(String row, int index, int rounds) {
         if (index >= CHANNELS.length) return false;
@@ -70,15 +80,15 @@ final class HscanEvidence {
         totalAge += now - at;
         last=at; maxAge=Math.max(maxAge,now-at); rounds++;
         float kmh=frame.get(SPEED);
-        fields[0].add(Status.VALUE,PerformanceTelemetry.isSpeedSample(kmh) ? kmh : Float.NaN);
-        fields[1].add(accel,frame.get(PEDAL_INPUT));
-        fields[2].add(braking,frame.get(BRAKE_INPUT));
-        fields[3].add(angle,frame.get(STEERING_ANGLE));
+        fields[0].add(at,Status.VALUE,PerformanceTelemetry.isSpeedSample(kmh) ? kmh : Float.NaN);
+        fields[1].add(at,accel,frame.get(PEDAL_INPUT));
+        fields[2].add(at,braking,frame.get(BRAKE_INPUT));
+        fields[3].add(at,angle,frame.get(STEERING_ANGLE));
         // Zero on the display comes from independent Park, not a valid selector range.
         float selected=frame.get(GEAR_SELECTOR);
-        fields[4].add(range,selected>0 && selected<=3 ? selected : Float.NaN);
-        fields[5].add(parkStatus,parkRaw==0 || parkRaw==1 ? parkRaw : Float.NaN);
-        fields[6].add(battery,frame.get(BATTERY_CHARGE));
+        fields[4].add(at,range,selected>0 && selected<=3 ? selected : Float.NaN);
+        fields[5].add(at,parkStatus,parkRaw==0 || parkRaw==1 ? parkRaw : Float.NaN);
+        fields[6].add(at,battery,frame.get(BATTERY_CHARGE));
         // Report categories only. Never promote a sentinel to a gauge or a voltage.
         if (battery == Status.VALUE && Float.isNaN(frame.get(BATTERY_CHARGE))) {
             if (batteryRaw == 0) chargeZero++;

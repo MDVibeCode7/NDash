@@ -3,11 +3,10 @@ package one.ndash;
 import one.ndash.PerformanceTelemetry.Frame;
 import static one.ndash.PerformanceTelemetry.Metric.*;
 
-/** V5-only evidence. All stamps are elapsed ms; never used by the dashboard or Park gate. */
+/** Selector and thermal evidence since V5. Capture-relative ms; never used by the dashboard or Park gate. */
 final class CaptureEvidence {
     private static final String SELECTOR = "# selector_check,elapsed_ms,hscan_status,gear_age_ms,gear_bytes,selector_raw,target_raw,alternate_raw,type_raw,confirm_raw,display_label,selector_status,paddle_candidate\n";
     private static final String THERMAL = "# thermal_delta,change,count\n";
-    private static final int PADDLE_UNCONFIRMED = 12;
     private static final long QUIET_MS = 10_000;
     private enum Check {
         NO_RECEIPT, FUTURE_RECEIPT, STALE_RECEIPT, UNVALIDATED_LAYOUT, UNSUPPORTED_SHAPE,
@@ -19,7 +18,8 @@ final class CaptureEvidence {
     private final boolean matched;
     private long gearAt = -1, minimumGearAt = -1;
     private int length, selector, target, alternate, type, confirmation;
-    private long paddleDriveAt = -1, contraryRangeAt = -1;
+    private final DctSelectorPreview.PaddleRun paddles = new DctSelectorPreview.PaddleRun();
+    private boolean paddleContext;
     private long lastThermalReceiptAt = -1;
     private int checks, paddleCandidates;
     private int thermalUnseenWithRpm, thermalSilentWithRpmGear, thermalInvalidWithRpm;
@@ -29,19 +29,42 @@ final class CaptureEvidence {
 
     CaptureEvidence(boolean matched) { this.matched = matched; }
 
-    void reconnect(long at) {
+    long gearGeneration() { return paddles.generation(); }
+
+    DctSelectorPreview.Veto check(long at, long generation) { return paddles.check(at, generation); }
+
+    void interruptDrive() {
+        paddles.clear();
+        paddleContext = false;
+    }
+
+    void rangeDelivered(long now, long oppositionAt) {
+        paddles.deliver(now, oppositionAt);
+        if (oppositionAt >= 0) paddleContext = false;
+    }
+
+    void rangeMissing(long now) { paddles.missing(now); }
+
+    void reconnect(long at, boolean temperatureGap) {
         minimumGearAt = Math.max(minimumGearAt, at);
         gearAt = -1;
-        paddleDriveAt = -1;
+        paddleContext = false;
+        paddles.renew(at, temperatureGap);
         previousPairValid = false;
     }
 
-    void gear(long at, int length, int selector, int target, int alternate, int type, int confirmation) {
-        if (at < minimumGearAt || at < gearAt) return;
-        boolean adjacent = gearAt >= 0 && at - gearAt < ConfirmedDctSelector.DISPLAY_AGE_MS;
-        boolean wasDrive = this.selector == 5 && confirmed(this.type, this.confirmation);
-        if (selector != PADDLE_UNCONFIRMED || !confirmed(type, confirmation) || !adjacent) paddleDriveAt = -1;
-        else if (wasDrive) paddleDriveAt = gearAt;
+    void gear(long at, int length, int selector, int target, int alternate, int type, int confirmation,
+              DctSelectorPreview.Veto veto, boolean interrupted) {
+        if (at >= gearAt) receive(at, length, selector, target, alternate, type, confirmation, veto, interrupted);
+    }
+
+    // AdvancedLog has already ordered listener entries, independently of their sample times.
+    void receive(long at, int length, int selector, int target, int alternate, int type, int confirmation,
+                 DctSelectorPreview.Veto veto, boolean interrupted) {
+        if (at < minimumGearAt) return;
+        int code = matched && length == 41 && confirmed(type, confirmation) ? selector : -1;
+        // Only post-consent, firmware-qualified packets can establish this scope's Drive.
+        paddleContext = paddles.observe(at, code, target == alternate && target >= 1 && target <= 8, veto, interrupted);
         gearAt = at;
         this.length = length;
         this.selector = selector; this.target = target; this.alternate = alternate;
@@ -72,8 +95,6 @@ final class CaptureEvidence {
 
     void poll(long now, boolean park, float hscanRange, String display, String hscanStatus,
               boolean freshRpm, long tempAt, boolean validTemp) {
-        // Aging out contrary evidence cannot make the older D context valid again. A new D receipt must follow it.
-        if (park || hscanRange == 1 || hscanRange == 2) contraryRangeAt = now;
         Check check = classify(now, park, hscanRange);
         boolean fresh = gearAt >= 0 && now >= gearAt && now - gearAt < ConfirmedDctSelector.DISPLAY_AGE_MS;
         if (freshRpm) {
@@ -103,14 +124,14 @@ final class CaptureEvidence {
         if (length != 41) return Check.UNSUPPORTED_SHAPE;
         if (selector == 0) return Check.ZERO_CODE;
         if (selector >= 5 && selector <= 7) return park ? Check.PARK_CONFLICT : Check.RANGE_CODE;
-        if (selector != PADDLE_UNCONFIRMED && selector != ConfirmedDctSelector.M_MODE_CANDIDATE) return Check.UNKNOWN_CODE;
+        if (selector != DctSelectorPreview.PADDLE_CODE && selector != ConfirmedDctSelector.M_MODE_CANDIDATE) return Check.UNKNOWN_CODE;
         if (park) return Check.PARK_CONFLICT;
         if (hscanRange == 1 || hscanRange == 2) return Check.RANGE_CONFLICT;
         if (!confirmed(type, confirmation)) return Check.GEAR_TYPE_UNCONFIRMED;
         if (target != alternate) return Check.TARGET_CONFLICT;
         if (target < 1 || target > 8) return Check.TARGET_OUT_OF_RANGE;
         if (selector == ConfirmedDctSelector.M_MODE_CANDIDATE) return Check.M_TARGET;
-        return paddleDriveAt > contraryRangeAt ? Check.PADDLE_CANDIDATE : Check.PADDLE_CONTEXT_UNCONFIRMED;
+        return paddleContext ? Check.PADDLE_CANDIDATE : Check.PADDLE_CONTEXT_UNCONFIRMED;
     }
 
     private void number(long value) {
@@ -137,7 +158,7 @@ final class CaptureEvidence {
 
     void appendTo(StringBuilder out, CaptureCandidates candidates) {
         out.append("# Selector reasons describe logger evidence, not vehicle range. Only matched, fresh 41-byte packets expose selected fields.\n")
-                .append("# Paddle D1-D8 are unconfirmed report-only targets after observed D; never engaged gear, Park evidence, or a live gauge.\n")
+                .append("# Paddle candidates require Drive context. Only display_label records a visible readout; targets are not engagement or Park evidence.\n")
                 .append(SELECTOR).append(selectorRows)
                 .append("# Adjacent valid thermal pairs only; unusable pairs and reconnects break the comparison. Overlap counts are poll ticks, not seconds.\n")
                 .append(THERMAL);

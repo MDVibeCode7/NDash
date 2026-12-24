@@ -1,6 +1,6 @@
 package one.ndash;
 
-/** Read-only, standing-start estimate from timestamped factory speed observations. */
+/** Read-only standing and rolling estimates from timestamped factory speed observations. */
 final class AccelerationTimer {
     private static final float STOPPED_KMH = 0.5f;
     private static final long MAX_GAP_MS = 500;
@@ -12,19 +12,22 @@ final class AccelerationTimer {
     private static final double METERS_PER_KMH_MS = 1.0 / 3600.0;
 
     enum Target {
-        MPH_60("0–60 mph", 96.56064, 0), KMH_100("0–100 km/h", 100, 0),
-        MILE_8("1/8 mi", 0, 201.168), MILE_4("1/4 mi", 0, 402.336);
+        MPH_60("0–60 mph", 0, 96.56064, 0), KMH_100("0–100 km/h", 0, 100, 0),
+        MPH_60_130("60–130 mph", MPH_60.finishKmh, 209.21472, 0),
+        MILE_8("1/8 mi", 0, 0, 201.168), MILE_4("1/4 mi", 0, 0, 402.336);
 
         final String label;
-        final double finishKmh, finishMeters;
+        final double startKmh, finishKmh, finishMeters;
 
-        Target(String label, double finishKmh, double finishMeters) {
+        Target(String label, double startKmh, double finishKmh, double finishMeters) {
             this.label = label;
+            this.startKmh = startKmh;
             this.finishKmh = finishKmh;
             this.finishMeters = finishMeters;
         }
 
         boolean distance() { return finishMeters > 0; }
+        boolean rolling() { return startKmh > 0; }
     }
 
     enum Phase { IDLE, ARMED, RUNNING, COMPLETE, ABORTED }
@@ -33,6 +36,7 @@ final class AccelerationTimer {
         SPEED_LOST("Factory speed was lost."),
         SPEED_JUMP("Factory speed jumped unexpectedly."),
         ALREADY_MOVING("Vehicle was moving before the timer armed."),
+        BELOW_START("Speed dropped below 60 mph."),
         STOPPED("Vehicle stopped before reaching the target."),
         TIME_LIMIT("Target not reached within 60 seconds.");
 
@@ -46,6 +50,7 @@ final class AccelerationTimer {
     private long lastSpeedAt = -1;
     private float lastSpeed = Float.NaN;
     private long armedAt;
+    private boolean needsStop;
     private double startedAt;
     private long completed = -1;
     private double meters;
@@ -61,7 +66,7 @@ final class AccelerationTimer {
     float finishSpeedKmh() { return finishSpeed; }
     long observedSpeedAt() { return lastSpeedAt; }
 
-    long timeFromMovement(long sampledAt) {
+    long timeFromStart(long sampledAt) {
         return phase == Phase.RUNNING || phase == Phase.COMPLETE ? Math.round(sampledAt - startedAt) : -1;
     }
 
@@ -72,13 +77,20 @@ final class AccelerationTimer {
                 ? lastSpeed : Float.NaN;
     }
 
-    boolean canArm(long now) { return !active() && speedAt(now) <= STOPPED_KMH; }
+    boolean canArm(long now) { return !active() && PerformanceTelemetry.isSpeedSample(speedAt(now)); }
+
+    boolean waitingForStop() { return phase == Phase.ARMED && needsStop; }
+
+    boolean waitingForBelowStart() {
+        return phase == Phase.ARMED && target.rolling() && lastSpeed >= (float) target.startKmh;
+    }
 
     boolean arm(Target choice, long now) {
-        if (!canArm(now)) return false;
+        if (choice == null || !canArm(now)) return false;
         reset();
         target = choice;
         armedAt = now;
+        needsStop = !target.rolling() && lastSpeed > STOPPED_KMH;
         phase = Phase.ARMED;
         return true;
     }
@@ -123,29 +135,50 @@ final class AccelerationTimer {
             abort(Fault.SPEED_JUMP);
             return;
         }
-        boolean firstMovement = phase == Phase.ARMED;
-        if (firstMovement) {
-            if (kmh <= STOPPED_KMH) return;
-            if (sampledAt <= armedAt) {
-                abort(Fault.ALREADY_MOVING);
-                return;
+        boolean starting = phase == Phase.ARMED;
+        if (starting) {
+            if (target.rolling()) {
+                // A tap at or above the start waits for a new, rising raw-speed bracket.
+                if (kmh <= STOPPED_KMH && previousSpeed > STOPPED_KMH) {
+                    abort(Fault.STOPPED);
+                    return;
+                }
+                if (previousSpeed >= (float) target.startKmh || kmh < (float) target.startKmh) return;
+                double fraction = (target.startKmh - previousSpeed) / (kmh - previousSpeed);
+                double crossingAt = Math.min(sampledAt, previousAt + interval * fraction);
+                // A delayed sample can bracket a crossing that happened before the tap.
+                if (crossingAt < armedAt) return;
+                startedAt = crossingAt;
+            } else {
+                // A moving arm is not a standing start. Discard the approach, including
+                // any stopped observation that was already in flight when the user armed.
+                if (needsStop) {
+                    if (sampledAt >= armedAt && kmh <= STOPPED_KMH) needsStop = false;
+                    return;
+                }
+                if (kmh <= STOPPED_KMH) return;
+                if (sampledAt <= armedAt) {
+                    abort(Fault.ALREADY_MOVING);
+                    return;
+                }
+                // Estimate first movement halfway through the stopped → moving bracket.
+                startedAt = Math.max(armedAt, previousAt + interval * 0.5);
             }
-            // The exact first motion is unknown between polls. Use the middle of
-            // the stopped → moving bracket, never earlier than the Arm tap.
-            startedAt = Math.max(armedAt, previousAt + interval * 0.5);
             phase = Phase.RUNNING;
         }
         if (target.distance()) {
             // At the estimated first-motion timestamp speed is zero. Do not count
             // the stopped portion of that first observation interval as distance.
-            double segmentStart = firstMovement ? startedAt : previousAt;
+            double segmentStart = starting ? startedAt : previousAt;
             // A sample at rest still brackets the last moving interval. It may contain the finish.
-            integrate(segmentStart, sampledAt - segmentStart, firstMovement ? 0 : previousSpeed, kmh);
+            integrate(segmentStart, sampledAt - segmentStart, starting ? 0 : previousSpeed, kmh);
             if (phase != Phase.RUNNING) return;
             if (kmh <= STOPPED_KMH) abort(Fault.STOPPED);
             else if (sampledAt - startedAt > MAX_RUN_MS) abort(Fault.TIME_LIMIT);
         } else if (kmh <= STOPPED_KMH) {
             abort(Fault.STOPPED);
+        } else if (kmh < (float) target.startKmh) {
+            abort(Fault.BELOW_START);
         } else if (kmh >= target.finishKmh && previousSpeed < target.finishKmh) {
             double fraction = (target.finishKmh - previousSpeed) / (kmh - previousSpeed);
             complete(previousAt - startedAt + interval * fraction, (float) target.finishKmh);

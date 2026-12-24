@@ -180,11 +180,11 @@ final class LiveDashboard extends LinearLayout {
         return tile;
     }
 
-    private View readout(Metric metric, String label, String sublabel, View trace) {
-        return readout(metric, label, sublabel, trace, false);
+    private View readout(Metric metric, String label, View trace) {
+        return readout(metric, label, trace, false);
     }
 
-    private View readout(Metric metric, String label, String sublabel, View trace, boolean peak) {
+    private View readout(Metric metric, String label, View trace, boolean peak) {
         LinearLayout tile = tappable(metric, 8);
         tile.setPadding(style.dp(8), style.dp(6), style.dp(8), style.dp(4));
         Unit unit = units.get(metric);
@@ -205,14 +205,13 @@ final class LiveDashboard extends LinearLayout {
         } else tile.addView(title);
         LinearLayout reading = style.row();
         reading.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        boolean compact = trace != null || sublabel != null;
+        boolean compact = trace != null;
         int size = largeReadouts ? (compact ? 47 : 48) : (compact ? 32 : 36);
         TextView number = new FittedDigits(getContext(), size, style.theme.text);
         number.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         style.share(reading, number, 1, 0, -1);
         style.beside(reading, style.label(unit.label, largeReadouts ? 14 : 12, style.theme.dim), 6);
         style.fill(tile, reading);
-        if (sublabel != null) style.below(tile, style.label(sublabel, 12, style.theme.dim), 0, -2);
         if (trace != null) style.below(tile, trace, 1, largeReadouts ? 23 : 17);
         tiles.add(new Tile(metric, tile, number, unit, held, style.theme.text, style.theme.dim, peak));
         return tile;
@@ -222,10 +221,9 @@ final class LiveDashboard extends LinearLayout {
         if (item == DashboardLayout.Tile.EMPTY) return new View(getContext());
         if (item == DashboardLayout.Tile.OCTANE_LEARNING) return OctanePreview.tile(style, v -> actions.openOctaneLearning());
         Metric metric = item.metric;
-        if (item == DashboardLayout.Tile.PEAK_RPM) return readout(metric, item.label, null, null, true);
-        String caption = tall && (metric == Metric.PEDAL_INPUT || metric == Metric.BRAKE_INPUT) ? "Uncalibrated" : null;
+        if (item == DashboardLayout.Tile.PEAK_RPM) return readout(metric, item.label, null, true);
         View plot = tall && metric == Metric.POWER ? trace(metric, 350) : tall && metric == Metric.TORQUE ? trace(metric, 400) : null;
-        return readout(metric, item.label, caption, plot);
+        return readout(metric, item.label, plot);
     }
 
     private View trace(Metric metric, float max) {
@@ -242,11 +240,11 @@ final class LiveDashboard extends LinearLayout {
             forces.add(meter);
             content = meter;
         } else if (item == Focus.BOOST) {
-            content = readout(Metric.BOOST, "TURBO BOOST", null, trace(Metric.BOOST, PerformanceTelemetry.BOOST_SCALE));
+            content = readout(Metric.BOOST, "TURBO BOOST", trace(Metric.BOOST, PerformanceTelemetry.BOOST_SCALE));
         } else if (item == Focus.WARMUP) {
             LinearLayout row = style.row();
-            style.share(row, readout(Metric.OIL_TEMP, "Engine oil", null, null), 1, 0, -1);
-            style.share(row, readout(Metric.COOLANT_TEMP, "Coolant", null, null), 1, 5, -1);
+            style.share(row, readout(Metric.OIL_TEMP, "Engine oil", null), 1, 0, -1);
+            style.share(row, readout(Metric.COOLANT_TEMP, "Coolant", null), 1, 5, -1);
             LinearLayout column = style.column();
             style.fill(column, row);
             style.below(column, style.button("Warm-up  ›", v -> actions.openTile(item)), 5, 48);
@@ -287,13 +285,15 @@ final class LiveDashboard extends LinearLayout {
         return panel;
     }
 
+    boolean selectorVisible() { return selector.valueVisible(); }
+
     void previewSelector(DctSelectorPreview.Sample preview) { selector.preview(preview); }
 
     void show(Frame frame, Timeline.Peaks peaks, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
-              ConfirmedDctSelector.Readout gear) {
+              ConfirmedDctSelector.Readout gear, String manualGear) {
         shiftLamp.show(shift);
         shiftAccent.show(shift);
-        selector.show(gear);
+        selector.show(gear, manualGear);
         for (Tile tile : tiles) {
             TemperatureSamples.Reading temp = temperatures.forMetric(tile.metric);
             if (temp == null) tile.update(tile.peak ? peaks.high(tile.metric) : frame.get(tile.metric), false);

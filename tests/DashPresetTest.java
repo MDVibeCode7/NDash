@@ -31,6 +31,7 @@ public final class DashPresetTest {
     public static void main(String[] args) throws Exception {
         canvasExactBytes();
         lookExactClipboardBytes();
+        extendedPresets();
         strictPayloads();
         usbRootRoundTrip();
         mountChecks();
@@ -76,6 +77,55 @@ public final class DashPresetTest {
         require(LookCode.decode(new String(exported.bytes(), StandardCharsets.US_ASCII), CANVAS::equals) != null,
                 "USB look bytes remain compatible with existing paste and preview");
         require(DashPreset.fromLook(clipboard + '\0') == null, "no clipboard control or binary padding");
+    }
+
+    private static MyDashLayout denseCanvas() {
+        MyDashLayout layout = MyDashLayout.EMPTY;
+        for (int i = 0; i < 16; i++) {
+            layout = layout.add(MyDashLayout.Gauge.FINISH_QUARTER, MyDashLayout.Face.PIT_BOARD)
+                    .configure(i, MyDashLayout.Gauge.FINISH_QUARTER, MyDashLayout.Face.PIT_BOARD,
+                            MyDashLayout.Mode.LIVE, MyDashLayout.Digits.MEDIUM, MyDashLayout.Accent.WHITE, true, false);
+        }
+        return layout;
+    }
+
+    private static void extendedPresets() throws Exception {
+        MyDashLayout full = denseCanvas();
+        String canvas = full.encode();
+        require(canvas.length() > 512 && canvas.length() <= MyDashLayout.MAX_ENCODED_LENGTH, "test a real long v2 layout");
+        String code = LookCode.encode(DashboardTheme.CARBON, CustomLook.restore(PALETTE), DashboardLayout.restore(STREET), canvas);
+        require(code.length() > 960 && code.length() <= LookCode.MAX_LENGTH, "the whole look exceeds the old limit");
+        require(seal(LOOK_BODY + canvas).equals(code), "v2 does not change the appearance envelope");
+        DashPreset look = DashPreset.fromLook(" \n" + code + "\t");
+        DashPreset dash = DashPreset.fromCanvas(full);
+        require(look != null && look.look.canvas.equals(canvas) && Arrays.equals(look.bytes(), ascii(code)), "long clipboard code");
+        require(Arrays.equals(dash.bytes(), ascii(seal("NDD1|" + canvas))) && dash.look == null, "canvas-only scope");
+        try (Media media = new Media()) {
+            for (DashPreset preset : new DashPreset[]{look, dash}) {
+                String name = media.usb.savePreset(preset, NO_SCOPED, PARKED);
+                require(Arrays.equals(Files.readAllBytes(media.port.resolve(name)), preset.bytes()), "write full v2 bytes");
+                byte[] damaged = preset.bytes();
+                damaged[damaged.length / 2] ^= 1;
+                require(DashPreset.read(preset.kind, damaged) == null, "check the entire long payload");
+            }
+            List<GearUsbExport.PresetSource> sources = media.usb.listPresets(NO_SCOPED);
+            require(sources.size() == 2, "list both extended scopes");
+            for (GearUsbExport.PresetSource source : sources) {
+                DashPreset restored = media.usb.readPreset(source);
+                require(restored.canvas.size() == 16 && restored.canvas.encode().equals(canvas), "read back full canvas from USB fixture");
+                if (source.kind == DashPreset.Kind.LOOK) {
+                    require(restored.look.layout.equals(STREET) && restored.look.custom.encode().equals(PALETTE), "full Garage look");
+                } else require(restored.look == null, "no palette or Street settings in canvas scope");
+            }
+        }
+        for (String bad : new String[]{canvas.replace("FINISH_QUARTER", "MISSING"), canvas.replace("LIVE", "PEAK"),
+                canvas.replace(",1,0", ",1,2"), canvas + ";OIL,DIGITAL,0,6,2,2,LIVE,AUTO,THEME,1,0",
+                "v2;OIL,DIGITAL,0,0,4,2,LIVE,AUTO,THEME,1,0", "v1;OIL,DIGITAL,0,0,1,1"}) {
+            require(DashPreset.read(DashPreset.Kind.CANVAS, ascii(seal("NDD1|" + bad))) == null,
+                    "a correct checksum cannot smuggle malformed v2 geometry into canvas");
+            require(DashPreset.read(DashPreset.Kind.LOOK, ascii(seal(LOOK_BODY + bad))) == null,
+                    "a correct checksum cannot smuggle malformed v2 geometry into a look");
+        }
     }
 
     private static void strictPayloads() {

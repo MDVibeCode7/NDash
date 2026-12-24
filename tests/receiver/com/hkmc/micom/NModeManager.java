@@ -7,6 +7,12 @@ public class NModeManager {
     public static int calls, failures;
     public static boolean denied, failDetach;
     public NModeManager(Context c) {}
+    // Only the mode tests provide a getter. Other tests still exercise an unavailable read.
+    public static volatile java.util.function.Supplier<DriveMode> snapshot;
+    public DriveMode getIndividualDriveMode() {
+        java.util.function.Supplier<DriveMode> read = snapshot;
+        return read == null ? null : read.get();
+    }
     public void registerNModeListener(NModeListener next) {
         calls++;
         if (current != null) throw new AssertionError("two listeners");

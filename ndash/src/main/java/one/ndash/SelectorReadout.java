@@ -1,16 +1,20 @@
 package one.ndash;
 
 import android.content.Context;
+import android.graphics.Rect;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Render confirmed selector positions and distinguish the display-only DCT target. */
+/** Ordinary selectors and DCT targets take precedence over the opt-in manual experiment. */
 final class SelectorReadout extends LinearLayout {
     private final TextView value, caption;
+    private final Rect clip = new Rect();
     private final String ordinaryCaption;
     private final DashboardPalette theme;
     private ConfirmedDctSelector.Readout shown;
+    private String shownManual;
     private DctSelectorPreview.Sample preview = DctSelectorPreview.Sample.OFF, shownPreview;
 
     SelectorReadout(Context context, DashStyle style, boolean street, int digits, Runnable graph) {
@@ -30,17 +34,69 @@ final class SelectorReadout extends LinearLayout {
         caption = style.label(ordinaryCaption, street ? 14 : 13, style.theme.dim);
         if (street) caption.setGravity(Gravity.CENTER);
         style.below(this, caption, street ? 0 : 2, -2);
-        show(ConfirmedDctSelector.Readout.UNAVAILABLE);
+        show(ConfirmedDctSelector.Readout.UNAVAILABLE, null);
+    }
+
+    boolean valueVisible() { return fullyVisible(value, clip); }
+
+    // Compare extents, not origins: the centred single-line Street value scrolls internally.
+    static boolean fullyVisible(View view, Rect clip) {
+        if (!(view.isAttachedToWindow() && view.isShown() && view.getWindowVisibility() == VISIBLE
+                && view.isLaidOut() && view.getWidth() > 0 && view.getHeight() > 0
+                && view.getGlobalVisibleRect(clip) && clip.height() == view.getHeight())) return false;
+
+        // A drag or settling slide can round a whole value wider, or a clipped one to full width.
+        for (View child = view; child.getParent() instanceof View; child = (View) child.getParent()) {
+            float dx = child.getTranslationX();
+            if (dx != (int) dx) return translatedVisible(view, clip);
+        }
+        return clip.width() == view.getWidth();
+    }
+
+    private static boolean translatedVisible(View view, Rect clip) {
+        int width = view.getWidth(), height = view.getHeight();
+        double left = 0, top = 0;
+        for (View child = view; child.getParent() instanceof View; ) {
+            if (child.getScaleX() != 1 || child.getScaleY() != 1 || child.getRotation() != 0
+                    || child.getRotationX() != 0 || child.getRotationY() != 0) return false;
+            View parent = (View) child.getParent();
+            // Dashboard parents clip to padding. Promote before adding the layout offset so
+            // even the next float past a flush edge survives at wide screen coordinates.
+            left += (double) child.getTranslationX() + child.getLeft() - parent.getScrollX();
+            top += (double) child.getTranslationY() + child.getTop() - parent.getScrollY();
+            if (!(left >= parent.getPaddingLeft() && left + width <= parent.getWidth() - parent.getPaddingRight()
+                    && top >= parent.getPaddingTop() && top + height <= parent.getHeight() - parent.getPaddingBottom()))
+                return false;
+            child = parent;
+        }
+        // KitKat rounds to nearest; newer releases enclose both edges. Keep the platform veto.
+        return clip.width() == width || clip.width() == Math.ceil(left + width) - Math.floor(left);
     }
 
     void preview(DctSelectorPreview.Sample sample) { preview = sample; }
 
-    void show(ConfirmedDctSelector.Readout reading) {
+    void show(ConfirmedDctSelector.Readout reading, String manualGear) {
+        if (manualGear != null && reading == ConfirmedDctSelector.Readout.UNAVAILABLE
+                && preview == DctSelectorPreview.Sample.OFF) {
+            if (manualGear.equals(shownManual)) return;
+            shownManual = manualGear;
+            shown = null;
+            boolean missing = PerformanceTelemetry.UNAVAILABLE.equals(manualGear);
+            value.setText(manualGear);
+            value.setTextColor(theme.selectorInk(!missing));
+            caption.setText("6MT beta");
+            setContentDescription(missing ? "6MT beta unavailable." : "6MT beta, possible gear " + manualGear.charAt(0) + ".");
+            setClickable(false); // There is no gear history for an experimental display.
+            return;
+        }
+        shownManual = null;
         if (shown == reading && shownPreview == preview) return;
-        if (preview != DctSelectorPreview.Sample.OFF) {
+        boolean available = reading != ConfirmedDctSelector.Readout.UNAVAILABLE;
+        boolean agreement = available && preview.readout == reading;
+        if (preview != DctSelectorPreview.Sample.OFF && !agreement) {
             value.setText(preview.label);
             value.setTextColor(theme.dim);
-            String qualifier = preview.label.startsWith("M") ? "DCT target" : "DCT selector";
+            String qualifier = preview.readout.dctCaption();
             caption.setText(qualifier);
             String label = preview == DctSelectorPreview.Sample.UNAVAILABLE ? "unavailable" : preview.label;
             setContentDescription(qualifier + " " + label + ".");
@@ -49,16 +105,14 @@ final class SelectorReadout extends LinearLayout {
             shownPreview = preview;
             return;
         }
-        boolean available = reading != ConfirmedDctSelector.Readout.UNAVAILABLE;
         value.setText(reading.label);
         int ink = theme.selectorInk(available);
         if (value.getCurrentTextColor() != ink) value.setTextColor(ink);
-        if (shown == null || shownPreview != preview || shown.targetGear != reading.targetGear) {
-            caption.setText(reading.targetGear ? "DCT target" : ordinaryCaption);
-        }
+        String qualifier = agreement || reading.targetGear ? reading.dctCaption() : null;
+        caption.setText(qualifier == null ? ordinaryCaption : qualifier);
         setClickable(true);
         String label = available ? reading.label : "unavailable";
-        setContentDescription("Gear selector " + label + (reading.targetGear ? ". DCT target." : ".") + " Open graph.");
+        setContentDescription("Gear selector " + label + (qualifier == null ? "." : ". " + qualifier + ".") + " Open graph.");
         shown = reading;
         shownPreview = preview;
     }

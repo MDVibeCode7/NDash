@@ -6,16 +6,16 @@ import android.widget.LinearLayout;
 import one.ndash.PerformanceTelemetry.Frame;
 import one.ndash.PerformanceTelemetry.Metric;
 
-/** Standing-start run timer and live drivetrain readings on the Drag dashboard. */
+/** Standing and rolling timers with live drivetrain readings on the Drag dashboard. */
 final class DragDashboard extends LinearLayout {
     final AccelerationPanel timer;
     private final DashboardReadout engine, boost, acceleration;
 
     DragDashboard(Context context, DashStyle style, DashboardUnits units, boolean narrow,
-                  AccelerationPanel.ChooseTarget choose, Runnable toggle, Runnable history) {
+                  AccelerationPanel.ChooseTarget choose, AccelerationPanel.RunAction action, Runnable history) {
         super(context);
         setOrientation(VERTICAL);
-        timer = new AccelerationPanel(context, style, units.get(Metric.SPEED), narrow, choose, toggle, history);
+        timer = new AccelerationPanel(context, style, units.get(Metric.SPEED), narrow, choose, action, history);
         style.below(this, timer, 0, -2);
         LinearLayout strip = style.row();
         int rpmSize = narrow ? 25 : 33;
@@ -23,7 +23,7 @@ final class DragDashboard extends LinearLayout {
         engine = new DashboardReadout(context, style, Metric.RPM, units.get(Metric.RPM), "ENGINE SPEED",
                 null, null, rpmSize, null);
         boost = new DashboardReadout(context, style, Metric.BOOST, units.get(Metric.BOOST), "TURBO BOOST",
-                null, "Scale unverified", digits, null);
+                null, null, digits, null);
         acceleration = new DashboardReadout(context, style, Metric.G_LONGITUDINAL, units.get(Metric.G_LONGITUDINAL),
                 "LONGITUDINAL G", null, null, digits, null);
         style.share(strip, engine, 1, 0, -1);

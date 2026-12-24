@@ -86,6 +86,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private static final String DASHBOARD_BUTTONS_HIDDEN = "dashboard.buttons.hidden.v1";
     private static final String MY_DASH_ENABLED = "mydash.enabled.v1";
     private static final String MY_DASH_LAYOUT = "mydash.layout.v1";
+    private static final String MY_DASH_MANUAL = "mydash.manual.edit.v1";
     private static final String STEERING_DIRECTION = "mydash.steering.direction.v1";
     private static final String LIVE_GRAPH_WINDOW = "live.graph.window.v1";
     private static final String GEAR_CAPTURE_BADGE = "●  VOLUNTEER DRIVE CAPTURE ON";
@@ -117,11 +118,13 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private final Timeline.Peaks openingPeaks = new Timeline.Peaks();
     private final DashboardUnits units = new DashboardUnits();
+    private final MyDashData myDashData = new MyDashData(units);
     private final AccelerationTimer acceleration = new AccelerationTimer();
     private RunHistory.Capture runCapture;
     private Target accelerationTarget = Target.MPH_60;
     private long lastAcceleration = -1;
     private FactoryTelemetryFeed car;
+    private BatteryCharge charge;
     private FactoryNModeFeed engine;
     private Choreographer vsync;
     private Frame hscan = PerformanceTelemetry.vehicleUnavailable();
@@ -154,7 +157,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private boolean modeThemeEnabled, clockBesideMode;
     private final DashboardTheme[] modeLooks = new DashboardTheme[DriveModeLink.Mode.values().length];
     private DriveModeLink.Mode displayedMode;
-    private DriveModeLink.Last pausedMode;
+    // Exit finishes this Activity. Hand the immutable badge to the next foreground
+    // instance on the main thread only; never persist it or retain a receiver.
+    private static DriveModeLink.Last pausedMode;
     private DashboardTheme modeOverride;
     private TextView modeCaption, modeValue;
     private LinearLayout modeBrand;
@@ -179,7 +184,13 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private AlertDialog steeringDirectionDialog;
     private boolean dashboardButtonsHidden;
     private MyDashEditor myDashEditor;
+    private boolean myDashManual, automaticSeen;
+    private long lastMyDashEditAt = -1;
+    private long manualChoiceAt = -1;
+    private MyDashDraft pausedMyDash;
+    private LinearLayout myDashRecovery;
     private MyDashView myDashView;
+    private boolean myDashSelector, myDashResults;
     private ShiftLamp myDashCue;
     private View holdProgress;
     private LookSharePanel lookShare;
@@ -221,7 +232,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private OctanePreview.LivePanel octaneMonitor;
     private TextView connection;
     private static final String COLD_OIL_REMINDER = "coldOilReminder";
+    private static final String MANUAL_GEAR = "manual.gear.beta.v1";
     private TextView oilReminder;
+    private HeaderArtwork.ParkingBrake parkingBrake;
     private TextView recordingClock;
     private TextView dctStatus;
     private TextView gearCaptureBadge;
@@ -242,7 +255,15 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             float speed = hscan.get(Metric.SPEED);
             engine.maintain(now, carStatus == FactoryTelemetryFeed.Status.LIVE
                     && PerformanceTelemetry.isSpeedSample(speed) && speed > 0.5f ? factorySpeedAt : -1);
-            Frame values = readFrame(now);
+            Frame extras = engine.readings(now);
+            charge.refresh(now);
+            Frame values = charge.apply(hscan.withReadingsFrom(extras), now);
+            // The other screens do not draw a dashboard frame. Keep session highs independent
+            // of tab choice using the existing sample, never by polling for a widget.
+            if (page != Page.DASH && page != Page.MY_DASH_EDIT) {
+                myDashData.update(freshMyDashPoll(now) ? values : charge.apply(extras, now), engine.temperatureSamples(), now,
+                        ConfirmedDctSelector.Readout.UNAVAILABLE);
+            }
             sampleGearFeedback(now);
             updatePassenger(now);
             if (dctStatus != null) {
@@ -287,6 +308,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         int savedDirection = preferences.getInt(STEERING_DIRECTION, 0);
         steeringDirection = Math.abs(savedDirection) == 1 ? savedDirection : 0;
         MyDashLayout restored = MyDashLayout.parse(preferences.getString(MY_DASH_LAYOUT, null));
+        clearMyDashDraft();
         myCanvas = restored == null ? MyDashLayout.EMPTY : restored;
         liveGraphWindow = LiveGraphWindow.restore(preferences.getString(LIVE_GRAPH_WINDOW, null));
         for (Metric metric : Metric.values()) units.set(metric, preferences.getString(unitKey(metric), ""));
@@ -316,9 +338,13 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         gearUsb = new GearUsbExport(getPackageName());
         openedAt = SystemClock.elapsedRealtime();
         engine = new FactoryNModeFeed(this, ui, this::requestRefresh, gearFeedback);
+        engine.setManualGearEnabled(preferences.getBoolean(MANUAL_GEAR, false));
         readDisplaySettings();
-        car = new FactoryTelemetryFeed(this, ui, this::onFactoryReading,
-                () -> foreground && page == Page.DASH && hasWindowFocus());
+        myDashManual = preferences.getBoolean(MY_DASH_MANUAL, false);
+        car = new FactoryTelemetryFeed(this, ui, this::onFactoryReading, this::updateParkingBrake,
+                () -> foreground && page == Page.DASH && hasWindowFocus(),
+                () -> foreground && myDashManual && !automaticSeen && (page == Page.MY_DASH_EDIT
+                        || (page == Page.DASH && dashboard == Dashboard.MY_DASH)));
         if (state != null) {
             int dashboardIndex = state.getInt("dashboardIndex", -1);
             if (dashboardIndex >= 0 && dashboardIndex < DASHBOARDS.length && pages.index(DASHBOARDS[dashboardIndex]) >= 0)
@@ -361,8 +387,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         interacted = false;
         radioBackup.start();
         immersive();
-        reconnect(pausedMode);
+        DriveModeLink.Last last = pausedMode;
         pausedMode = null;
+        reconnect(last);
         refreshGearTools(); // Report storage can finish while this page is paused.
         ui.post(sample);
     }
@@ -377,11 +404,17 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         updateTributeWindow(hasFocus);
         if (!hasFocus) {
+            clearRecordedSelector();
+            car.clearParkingBrake();
+            hideMyDashRecovery();
             if (dashboardScroll != null) dashboardScroll.cancelHold();
             hideTribute.run();
         }
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) immersive();
+        if (hasFocus) {
+            immersive();
+            if (myDashView != null && pausedMyDash != null) requestRefresh();
+        }
     }
 
     private void immersive() {
@@ -402,8 +435,12 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         lastManualStoppedAt = -1;
         gearFeedback.sealManualTest(now);
         foreground = false;
+        charge.stop();
+        clearMyDashDraft();
         if (oilReminder != null) oilReminder.setVisibility(View.GONE);
+        if (parkingBrake != null) parkingBrake.showUntil(-1);
         lastLabParkAt = -1;
+        lastMyDashEditAt = manualChoiceAt = -1;
         if (lookShare != null) lookShare.checkPark(false);
         gearFeedback.stop(now, GearFeedback.End.BACKGROUND);
         storeFinishedGearReport();
@@ -444,8 +481,12 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         if (!foreground) return;
         shiftPattern.reset();
         hscan = PerformanceTelemetry.vehicleUnavailable();
+        factorySpeedAt = -1;
+        myDashData.disconnect();
         polledHealth.clear();
         clearRecordedSelector();
+        if (charge != null) charge.stop();
+        charge = new BatteryCharge(getApplicationContext().getClassLoader(), ui);
         engine.restart(last, manual);
         car.start();
         requestRefresh();
@@ -473,11 +514,31 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         updateAdvancedStopped(sameStopped ? stopped : -1);
         lastManualStoppedAt = stopped;
         // Reuse the delivered round only after publishing Park loss. No new vehicle calls or sampling timer.
+        if (status != FactoryTelemetryFeed.Status.CHECKING) {
+            FactoryGetter.Sample battery = null;
+            if (status == FactoryTelemetryFeed.Status.LIVE || status == FactoryTelemetryFeed.Status.WAITING) {
+                FactoryTelemetryFeed.SelectorBatteryDetails round = car.selectorBatteryDetails(now);
+                if (speedObservedAt >= 0 && round != null && round.frame == readings && round.observedAt == speedObservedAt) {
+                    battery = round.battery;
+                }
+            } else if (status == FactoryTelemetryFeed.Status.NO_SERVICE || status == FactoryTelemetryFeed.Status.NO_LIBRARY) {
+                battery = FactoryGetter.Sample.only(FactoryGetter.Status.NO_SERVICE);
+            }
+            charge.observe(battery, speedObservedAt, now);
+        }
+        gearFeedback.factoryObservation.begin(speedObservedAt, readings);
         AdvancedLog capture = gearFeedback.advancedScope();
-        if (capture != null && speedObservedAt >= 0) {
+        if (capture != null || engine.manualGearEnabled()) {
             FactoryTelemetryFeed.SelectorBatteryDetails d = car.selectorBatteryDetails(now);
-            if (d != null && d.observedAt == speedObservedAt && d.frame == readings) {
-                capture.factoryRound(now, speedObservedAt, readings, d.pedal, d.brake, d.steering,
+            boolean paired = speedObservedAt >= 0 && d != null && d.observedAt == speedObservedAt && d.frame == readings;
+            if (engine.manualGearEnabled()) {
+                // Veto at delivery, even if another poll replaces this one before the next draw.
+                boolean livePoll = paired && status == FactoryTelemetryFeed.Status.LIVE && speedObservedAt >= gearSpeedAt;
+                engine.manualGearPoll(now, livePoll ? speedObservedAt : -1, readings.get(Metric.SPEED),
+                        livePoll ? d.selector.raw : Float.NaN, livePoll ? d.park.raw : Float.NaN);
+            }
+            if (capture != null && paired) {
+                capture.recordFactoryRound(now, speedObservedAt, readings, d.pedal, d.brake, d.steering,
                         d.selector.status, d.park.status, d.park.raw, d.battery.status, d.battery.raw);
             }
         }
@@ -487,7 +548,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             else renewTributePark(parkedThisPollAt);
         }
         boolean wasActive = acceleration.active();
-        engine.updateDctPreviewPark(parkedThisPollAt);
+        float deliveredRange = Float.NaN;
         if (status == FactoryTelemetryFeed.Status.LIVE) {
             if (speedObservedAt <= now) polledHealth.observe(readings, speedObservedAt);
             if (factorySpeedAt >= 0 && PerformanceTelemetry.isSpeedSample(readings.get(Metric.SPEED))) {
@@ -496,8 +557,11 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             // A missing poll can replace this one before the next frame.
             if (speedObservedAt == polledHealth.last(Metric.GEAR_SELECTOR)
                     && !gearFeedback.manualTestActive()) {
-                engine.retireDctPreviewConflict(freshLegacySelector(now));
+                deliveredRange = freshLegacySelector(now);
             }
+        }
+        engine.updateDctPreview(now, parkedThisPollAt, deliveredRange);
+        if (status == FactoryTelemetryFeed.Status.LIVE) {
             float speed = readings.get(Metric.SPEED);
             if (speedObservedAt >= 0 && speedObservedAt >= gearSpeedAt && speedObservedAt <= now
                     && now - speedObservedAt < ConfirmedDctSelector.DISPLAY_AGE_MS && PerformanceTelemetry.isSpeedSample(speed)) {
@@ -525,8 +589,19 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         if (!acceleration.active()) runCapture = null;
         lastLabParkAt = gearLastMoving ? -1 : parkedThisPollAt;
         if (advancedReview() && !(reviewManual ? sameStopped : samePark)) leaveAdvancedReview();
-        // Also close the visible drafts before a recovered Park poll can hide the lapse.
+        // A good poll can follow a bad one before the next frame. Retire each action independently.
         if (!continuousPark || lastLabParkAt < 0) discardParkedWork();
+        automaticSeen |= parkedThisPollAt >= 0 || engine.automaticDetected();
+        long received = SystemClock.elapsedRealtime();
+        if (manualChoiceAt >= 0) {
+            manualChoiceAt = dialog != null && dialog.isShowing() && DctSelectorPreview.freshAt(manualChoiceAt, received)
+                    && manualEditCompatible(myDashStop(received)) ? factorySpeedAt : -1;
+        }
+        boolean continuousEdit = DctSelectorPreview.freshAt(lastMyDashEditAt, received)
+                && factorySpeedAt >= lastMyDashEditAt;
+        lastMyDashEditAt = myDashEditingAllowed(received) ? factorySpeedAt : -1;
+        continuousEdit &= lastMyDashEditAt >= 0;
+        if (!continuousEdit) pauseMyDash();
         requestRefresh();
     }
 
@@ -540,7 +615,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
 
-    private Frame readFrame(long now) { return hscan.withReadingsFrom(engine.readings(now)); }
+    private Frame readFrame(long now) { return charge.apply(hscan.withReadingsFrom(engine.readings(now)), now); }
 
     private void present() {
         if (!foreground) return;
@@ -548,68 +623,88 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             octaneMonitor.show(engine.octaneContext(hscan, carStatus == FactoryTelemetryFeed.Status.LIVE ? factorySpeedAt : -1));
             return;
         }
-        FactoryNModeFeed.DashboardFrame dash = page == Page.DASH ? engine.dashboard(shiftLab.enabled, shiftPattern) : null;
+        FactoryNModeFeed.DashboardFrame dash = page == Page.DASH || page == Page.MY_DASH_EDIT
+                ? engine.dashboard(page == Page.DASH && shiftLab.enabled, shiftPattern) : null;
         long now = dash == null ? SystemClock.elapsedRealtime() : dash.at;
-        if (page == Page.MY_DASH_EDIT || lookShare != null || steeringDirectionDialog != null) {
-            if (!labParked(now)) {
-                if (discardParkedWork()) return;
-            } else if (lookShare != null) lookShare.checkPark(true);
+        if (page == Page.MY_DASH_EDIT && !myDashEditingAllowed(now) && pauseMyDash()) return;
+        if (lookShare != null || steeringDirectionDialog != null) {
+            if (!labParked(now)) discardParkedWork();
+            else if (lookShare != null) lookShare.checkPark(true);
         }
         if (accelerationPanel != null) {
             acceleration.tick(now);
             if (!acceleration.active()) runCapture = null;
-            accelerationPanel.present(acceleration, accelerationTarget, lastAcceleration, now);
+            accelerationPanel.present(acceleration, accelerationTarget, runCapture, lastAcceleration, now);
         }
         if (warmupPanel != null) { warmupPanel.show(engine.temperatureSamples(), now); return; }
-        if (signalPanel != null) { signalPanel.show(now, hscan, polledHealth, carStatus, engine, engine.feeds()); return; }
+        if (signalPanel != null) { signalPanel.show(now, hscan, polledHealth, carStatus, engine, engine.feeds(), charge.current(now)); return; }
         if (dash == null) return;
-        if (tributeLayer != null && hasWindowFocus()) updateTribute(dash);
-        Frame values = hscan.withReadingsFrom(dash.readings);
-        openingPeaks.add(now - openedAt, values);
+        if (page == Page.DASH && tributeLayer != null && hasWindowFocus()) updateTribute(dash);
+        Frame values = charge.apply(hscan.withReadingsFrom(dash.readings), now);
         mainReceipt.clear();
         previewReceipt.clear();
-        ConfirmedDctSelector.Readout selector = live == null && track == null
-                ? ConfirmedDctSelector.Readout.UNAVAILABLE : mainSelector(now);
-        DctSelectorPreview.Sample preview = (live != null || track != null)
-                && !gearFeedback.manualTestActive()
-                ? engine.dctPreview(now, freshLegacySelector(now), previewReceipt) : DctSelectorPreview.Sample.OFF;
-        // Restrict new My Dash HSCAN instruments to the current delivered poll; never clear the independent N Mode frame.
-        Frame visibleValues = myDashView != null && !freshMyDashPoll(now) ? dash.readings : values;
+        boolean showSelector = live != null || track != null || myDashEditor != null
+                || (myDashView != null && myDashSelector);
+        float legacy = showSelector ? freshLegacySelector(now) : Float.NaN;
+        ConfirmedDctSelector.Readout selector = showSelector
+                ? engine.displaySelector(now, legacy, factoryParkConfirmed(now), mainReceipt) : ConfirmedDctSelector.Readout.UNAVAILABLE;
+        DctSelectorPreview.Sample preview = showSelector && !gearFeedback.manualTestActive()
+                ? engine.dctPreview(now, legacy, previewReceipt) : DctSelectorPreview.Sample.OFF;
         boolean hasSelector = selector != ConfirmedDctSelector.Readout.UNAVAILABLE;
         boolean hasPreview = preview != DctSelectorPreview.Sample.OFF && preview != DctSelectorPreview.Sample.UNAVAILABLE;
-        boolean matchedDisplay = hasSelector && hasPreview && selector.label.equals(preview.label);
-        if (matchedDisplay) preview = DctSelectorPreview.Sample.OFF;
-        boolean hasReadings = visibleValues.hasReadings() || hasSelector || hasPreview;
+        // Street and Track need the original qualification even when main owns the graph.
+        if (live != null) live.previewSelector(preview);
+        if (track != null) track.previewSelector(preview);
+        // Agreement keeps the main graph and ink, but both receipts still qualify the displayed label.
+        if (hasSelector && hasPreview && selector.label.equals(preview.label)) preview = DctSelectorPreview.Sample.OFF;
+        ConfirmedDctSelector.Readout displayedSelector = MyDashData.displayedSelector(selector, preview);
+        Frame fresh = freshMyDashPoll(now) ? values : charge.apply(dash.readings, now);
+        myDashData.update(fresh, dash.temperatures, now, displayedSelector);
+        if (myDashEditor != null) {
+            myDashEditor.show(myDashData);
+            return;
+        }
+        openingPeaks.add(now - openedAt, values);
+        // Restrict new My Dash HSCAN instruments to the current delivered poll; never clear the independent N Mode frame.
+        Frame visibleValues = myDashView != null ? fresh : values;
+        boolean hasReadings = visibleValues.hasReadings() || (myDashView != null
+                ? displayedSelector != ConfirmedDctSelector.Readout.UNAVAILABLE : hasSelector || hasPreview);
         if (!hasReadings) {
             String state = carStatus == FactoryTelemetryFeed.Status.CHECKING ? "○  CONNECTING" : "○  NO VEHICLE DATA";
             if (!TextUtils.equals(connection.getText(), state)) connection.setText(state);
         }
         connection.setVisibility(hasReadings ? View.GONE : View.VISIBLE);
+        updateParkingBrake();
         // The dashboard frame contains fresh oil only, unlike the last-known gauge readout.
         if (oilReminder != null) oilReminder.setVisibility(dash.readings.hasColdOil() ? View.VISIBLE : View.GONE);
         ShiftPattern.Cue shift = dash.cue;
+        String manualGear = live != null || track != null ? engine.manualGear(now) : null;
         if (live != null) {
-            live.previewSelector(preview);
-            live.show(values, openingPeaks, dash.temperatures, now, shift, selector);
+            live.show(values, openingPeaks, dash.temperatures, now, shift, selector, manualGear);
         }
         if (track != null) {
-            track.previewSelector(preview);
-            track.show(values, openingPeaks.high(Metric.SPEED), dash.temperatures, now, shift, selector);
+            track.show(values, openingPeaks.high(Metric.SPEED), dash.temperatures, now, shift, selector, manualGear);
         }
-        if (live != null || track != null) {
+        if (drag != null) drag.show(values, shift);
+        if (myDashView != null) {
+            myDashView.show(myDashData);
+            if (myDashCue != null) myDashCue.show(shift);
+            if (dashboardScroll != null && !myDashEditingAllowed(now)) dashboardScroll.cancelHold();
+            updateMyDashRecovery();
+        }
+        // Keep the dashboard live underneath, but record only a selector the user can see.
+        if (tributeLayer != null && tributeLayer.getParent() != null) return;
+        if (showSelector) {
             AdvancedLog token = gearFeedback.advancedScope();
             if (token != null) {
-                float legacy = freshLegacySelector(now);
+                if (!selectorVisible()) {
+                    token.hideDisplay();
+                    return;
+                }
                 boolean paired = !Float.isNaN(legacy) && factorySpeedAt == polledHealth.last(Metric.GEAR_SELECTOR)
                         && ConfirmedDctSelector.Readout.position(legacy) == selector;
                 token.display(now, selector, preview, paired ? factorySpeedAt : -1, mainReceipt, previewReceipt);
             }
-        }
-        if (drag != null) drag.show(values, shift);
-        if (myDashView != null) {
-            myDashView.show(visibleValues, dash.temperatures, now);
-            if (myDashCue != null) myDashCue.show(shift);
-            if (dashboardScroll != null && !labParked(now)) dashboardScroll.cancelHold();
         }
     }
 
@@ -653,6 +748,16 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private void render() {
+        hideMyDashRecovery();
+        if (page == Page.MY_DASH_EDIT && myDashEditor != null) {
+            // A same-page rebuild replaces the view, not the work or the editing requirements.
+            pausedMyDash = myDashEditor.snapshot();
+            if (pausedMyDash.saved != myCanvas || !myDashEditingAllowed(SystemClock.elapsedRealtime())) {
+                pauseMyDash();
+                return;
+            }
+            requestId++;
+        }
         updateTributeWindow(hasWindowFocus());
         if (page != Page.DASH) hideTribute.run();
         if (dashboardScroll != null) dashboardScroll.cancelHold();
@@ -695,6 +800,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         signalPanel = null;
         octaneMonitor = null;
         connection = oilReminder = null;
+        if (parkingBrake != null && page != Page.DASH) car.clearParkingBrake();
+        parkingBrake = null;
         recordButton = null;
         recordingClock = null;
         dctStatus = null;
@@ -721,7 +828,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             dashboardScroll = new DashboardSwipe(this, style, index, navigation.count(), direction -> {
                 if (navigation == pages && pages.index(this.dashboard) == index)
                     selectDashboard(navigation.at(index + direction));
-            });
+            }, this::clearHiddenSelector);
         }
         ScrollView scroll = dashboard ? dashboardScroll : new ScrollView(this);
         if (page == Page.SETTINGS || page == Page.PASSENGER_PREFS) {
@@ -750,12 +857,14 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                     style.below(body, track, 0, -2);
                 } else if (this.dashboard == Dashboard.DRAG) {
                     lastAcceleration = preferences.getLong(accelerationKey(), -1);
-                    drag = new DragDashboard(this, style, units, narrow, this::chooseAcceleration, this::toggleAcceleration,
+                    drag = new DragDashboard(this, style, units, narrow, this::chooseAcceleration, this::handleRunAction,
                             this::browseTimedRuns);
                     accelerationPanel = drag.timer;
                     style.below(body, drag, 0, -2);
                 } else showMyDash(body);
                 scroll.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+                    if (dashboardScroll != view) return;
+                    clearHiddenSelector();
                     if (b - t == oldB - oldT) return;
                     int available = b - t - scroll.getPaddingTop() - scroll.getPaddingBottom()
                             - body.getPaddingTop() - body.getPaddingBottom();
@@ -800,6 +909,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             case OCTANE: showOctaneLog(body); break;
         }
         setContentView(screen);
+        if (myDashEditor != null || (myDashView != null && myDashResults)) refreshMyDashRuns();
         long now = SystemClock.elapsedRealtime();
         if (live != null) live.updateTraces(now - openedAt);
         present();
@@ -842,7 +952,6 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             oilReminder = bar.label("Cold oil", 13, bar.theme.dim);
             oilReminder.setVisibility(View.GONE);
         }
-        TextClock time = dashboardClock(bar, narrow, paired);
         if (narrow && !paired) {
             bar.share(header, brand, 1, 0, -2);
         } else {
@@ -854,9 +963,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                 LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(bar.dp(1), bar.dp(27));
                 line.leftMargin = bar.dp(gap);
                 header.addView(bar.rule(bar.theme.border), line);
-                bar.beside(header, time, gap);
+                addDashboardClock(header, bar, narrow, true, gap);
             } else {
-                bar.beside(header, time, 22);
+                addDashboardClock(header, bar, narrow, false, 22);
             }
             if (!narrow) {
                 bar.beside(header, connection, 7);
@@ -887,7 +996,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             else nav.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             if (narrow) {
                 bar.beside(nav, connection, 7);
-                if (!paired) bar.beside(nav, time, 7);
+                if (!paired) addDashboardClock(nav, bar, true, false, 7);
             }
             bar.below(strip, nav, 4, -2);
         }
@@ -918,6 +1027,20 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         };
         row.setGravity(Gravity.CENTER_VERTICAL);
         return row;
+    }
+
+    private void updateParkingBrake() {
+        if (parkingBrake == null) return;
+        long now = SystemClock.elapsedRealtime();
+        parkingBrake.showUntil(car.parkingBrakeApplied(now) ? car.parkingBrakeDeadline() : -1);
+    }
+
+    private void addDashboardClock(LinearLayout row, DashStyle bar, boolean narrow, boolean paired, int gap) {
+        bar.beside(row, dashboardClock(bar, narrow, paired), gap);
+        parkingBrake = new HeaderArtwork.ParkingBrake(this, bar);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(bar.dp(narrow ? 29 : 33), bar.dp(26));
+        size.leftMargin = bar.dp(narrow ? 7 : 10);
+        row.addView(parkingBrake, size);
     }
 
     private TextClock dashboardClock(DashStyle bar, boolean narrow, boolean paired) {
@@ -1073,8 +1196,10 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                 ? dash.readings.get(Metric.RPM) : Float.NaN;
         tributeLayer.display(units.get(Metric.SPEED), speed, revs, shiftLab, dash.cue, samplingLog);
         // Stay inside NDash. An automatic theme change can rebuild this activity's content.
-        if (tributeLayer.getParent() == null)
+        if (tributeLayer.getParent() == null) {
+            clearRecordedSelector();
             addContentView(tributeLayer, new android.view.ViewGroup.LayoutParams(-1, -1));
+        }
     }
 
     private void showTributeSettings(LinearLayout body) {
@@ -1193,7 +1318,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void showLogSettings(LinearLayout body) {
         section(body, "SUPPORT REPORT", "One private file with gear, engine, temperatures, signal coverage and radio compatibility.");
-        style.below(body, settingsButton("Advanced Logs V7  ›", v -> openAdvanced(Page.SETTINGS)), 8, -2);
+        style.below(body, settingsButton("Advanced Logs V9  ›", v -> openAdvanced(Page.SETTINGS)), 8, -2);
         section(body, "PERSONAL RECORDINGS", "Optional drive recording and completed timing runs. Review only when safely parked.");
         LinearLayout actions = style.row();
         recordButton = settingsButton("Start log", v -> toggleLog());
@@ -1229,8 +1354,10 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             case BOOST_CHECK: return "Boost reference check";
             case WARMUP: return "Warm-up";
             case SIGNALS: return "Signal check";
-            case ADVANCED: return "Advanced Logs V7";
-            case GEAR_REVIEW: return AdvancedLog.isV7(gearFeedback.text()) ? "Review Advanced Logs V7"
+            case ADVANCED: return "Advanced Logs V9";
+            case GEAR_REVIEW: return AdvancedLog.isV9(gearFeedback.text()) ? "Review Advanced Logs V9"
+                        : AdvancedLog.isV8(gearFeedback.text()) ? "Review Advanced Logs V8"
+                        : AdvancedLog.isV7(gearFeedback.text()) ? "Review Advanced Logs V7"
                     : AdvancedLog.isUnified(gearFeedback.text()) ? "Review Advanced Logs V6" : "Review saved report";
             case OCTANE: return OCTANE_LOG;
             default: return "NDash";
@@ -1247,10 +1374,12 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         present();
     }
 
-    private void toggleAcceleration() {
-        if (!foreground) return;
+    private void handleRunAction(AccelerationPanel panel, RunHistory.Capture attempt) {
+        // A poll can end the attempt before the next draw replaces its Cancel button.
+        boolean cancel = attempt != null;
+        if (!foreground || panel != accelerationPanel || attempt != runCapture || cancel != acceleration.active()) return;
         long now = SystemClock.elapsedRealtime();
-        if (acceleration.active()) clearRun();
+        if (cancel) clearRun();
         else if (acceleration.arm(accelerationTarget, now)) {
             runCapture = new RunHistory.Capture(accelerationTarget, System.currentTimeMillis());
             runCapture.observe(acceleration, acceleration.observedSpeedAt(), readFrame(now));
@@ -1318,7 +1447,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private void showRuns(LinearLayout body) {
-        section(body, "COMPLETED ACCELERATION RUNS", "Select two to compare from first movement. Times are estimates. Review while parked.");
+        section(body, "COMPLETED ACCELERATION RUNS", "Select two to compare from each timer’s start. Times are estimates. Review while parked.");
         LinearLayout toolbar = style.row();
         style.share(toolbar, style.label(loading ? "Loading runs…" : runs.size() + " / " + RunHistory.LIMIT + " saved  ·  "
                 + selectedRuns.size() + " selected", 16, palette.dim), 1, 0, -2);
@@ -1412,7 +1541,11 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void showRunReview(LinearLayout body) {
         String when = date(runA.startedAt) + (runB == null ? "" : "   /   " + date(runB.startedAt));
-        style.below(body, style.label(when + "  ·  Aligned to estimated first movement", 15, palette.dim), 0, -2);
+        String origin = runA.target.rolling() ? "60 mph" : "first movement";
+        if (runB != null && runA.target.rolling() != runB.target.rolling()) {
+            origin = "A: " + origin + "  /  B: " + (runB.target.rolling() ? "60 mph" : "first movement");
+        }
+        style.below(body, style.label(when + "  ·  Timer start: " + origin, 15, palette.dim), 0, -2);
         LinearLayout tabs = style.row();
         for (int i = 0; i < RUN_CHANNELS.length; i++) {
             Metric metric = RUN_CHANNELS[i];
@@ -1564,7 +1697,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                 ? "No time overlap. Adjust the reference offset." : "Positive moves the reference later. Align a distinct rise or drop first.";
         style.below(body, style.label(message, 14, palette.dim), 4, -2);
         style.below(body, new ReviewPlot(this, style, Metric.BOOST, units.get(Metric.BOOST),
-                "NDASH · SCALE UNVERIFIED", boostTrace, "IMPORTED REFERENCE", referenceTrace,
+                "NDASH", boostTrace, "IMPORTED REFERENCE", referenceTrace,
                 referenceShift, boostTrace.duration(), true), 8, -2);
     }
 
@@ -1750,7 +1883,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private void showCanvasSettings(LinearLayout body) {
-        section(body, "CUSTOM GAUGES", "While parked, hold a gauge or empty space on My Dash for 3 seconds to edit.");
+        section(body, "MY DASH 2.0", "Hold a gauge or empty space for 3 seconds to edit. Stop completely and "
+                + (myDashManual ? "set the handbrake (6MT)." : "shift to P (DCT). For a clutch pedal, turn on 6MT editing."));
         style.below(body, settingsButton(myDashEnabled() ? "Open My Dash" : "Show & open My Dash", v -> {
             if (!foreground || page != Page.SETTINGS || settingsGroup != SettingsGroup.MY_DASH) return;
             if (!myDashEnabled()) savePages(pages.toggle(Dashboard.MY_DASH));
@@ -1760,7 +1894,40 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             }
             move(Page.DASH);
         }), 10, -2);
-        style.below(body, style.label("Use Dashboard Pages to hide My Dash or make it the start page. Your layout is kept.", 16, palette.dim), 12, -2);
+        style.below(body, settingsButton("6MT editing  ·  " + (myDashManual ? "On" : "Off"),
+                v -> changeMyDashTransmission()), 8, -2);
+        style.below(body, style.label("Start with Daily, Track or Pit Wall, or arrange up to 16 gauges. Session peaks reset separately from saved runs. Only Save My Dash keeps layout edits.", 16, palette.dim), 12, -2);
+        style.below(body, style.label("Use Dashboard Pages to hide My Dash or make it the start page. Your layout is kept.", 16, palette.dim), 8, -2);
+    }
+
+    private void changeMyDashTransmission() {
+        if (!foreground || page != Page.SETTINGS || settingsGroup != SettingsGroup.MY_DASH) return;
+        if (myDashManual) { setMyDashManual(false); return; }
+        if (!manualEditCompatible(myDashStop(SystemClock.elapsedRealtime()))) {
+            toast("6MT only. Stop completely and wait for live readings. On DCT, leave this off and use P.");
+            return;
+        }
+        final int request = requestId;
+        manualChoiceAt = factorySpeedAt;
+        showDialog(dialogBuilder().setTitle("Does your car have a clutch pedal?")
+                .setMessage("Only for a six-speed manual, not DCT M mode. My Dash editing requires zero speed and the handbrake set.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Enable 6MT", (window, which) -> {
+                    if (!foreground || !current(Page.SETTINGS, request) || settingsGroup != SettingsGroup.MY_DASH
+                            || window != dialog || !dialog.isShowing()) return;
+                    long now = SystemClock.elapsedRealtime();
+                    if (!DctSelectorPreview.freshAt(manualChoiceAt, now) || !manualEditCompatible(myDashStop(now))) {
+                        toast("Stopped reading changed. Try again when safely parked.");
+                        return;
+                    }
+                    setMyDashManual(true);
+                }));
+    }
+
+    private void setMyDashManual(boolean enabled) {
+        myDashManual = enabled;
+        lastMyDashEditAt = manualChoiceAt = -1;
+        preferences.edit().putBoolean(MY_DASH_MANUAL, enabled).apply();
+        render();
     }
 
     private void showSteeringSettings(LinearLayout body) {
@@ -1810,10 +1977,42 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             if (!foreground || page != Page.SETTINGS) return;
             move(Page.SHIFT_LIGHT);
         }), 6, -2);
+        if (FactoryNModeFeed.manualGearSupported()) {
+            style.below(body, settingsButton("6MT gear (beta)  ·  " + (engine.manualGearEnabled() ? "On" : "Off"),
+                    v -> changeManualGear()), 6, -2);
+        }
         section(body, "MONITORS", "Check warm-up and view the optional Octane Learning monitor.");
         style.below(body, settingsButton("Warm-up  ›", v -> openWarmup(Page.SETTINGS)), 7, -2);
         coldOilSwitch(body);
         style.below(body, settingsButton(OCTANE_LOG + "  ›", v -> openOctaneLog(Page.SETTINGS)), 6, -2);
+    }
+
+    private void changeManualGear() {
+        if (!foreground || page != Page.SETTINGS || settingsGroup != SettingsGroup.SHIFT || gearLastMoving) return;
+        if (engine.manualGearEnabled()) { saveManualGear(false); return; }
+        if (currentManualStoppedAt(SystemClock.elapsedRealtime()) < 0) {
+            toast("Park safely and wait for a fresh stopped speed to enable 6MT gear.");
+            return;
+        }
+        final long generation = stoppedGeneration;
+        showDialog(dialogBuilder().setTitle("Does your car have a clutch pedal?")
+                .setMessage("For a six-speed manual only, not DCT M mode. While safely parked, confirm to try N Mode gear numbers on Street and Track. "
+                        + "1? to 6? are unverified. A dash means no reading. Use the factory instruments. No log starts.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Enable 6MT", (window, which) -> {
+                    if (!foreground || page != Page.SETTINGS || settingsGroup != SettingsGroup.SHIFT
+                            || window != dialog || !dialog.isShowing()) return;
+                    if (gearLastMoving || generation != stoppedGeneration || currentManualStoppedAt(SystemClock.elapsedRealtime()) < 0) {
+                        toast("Stopped speed changed or expired. Try again when safely parked.");
+                        return;
+                    }
+                    saveManualGear(true);
+                }));
+    }
+
+    private void saveManualGear(boolean enabled) {
+        engine.setManualGearEnabled(enabled);
+        preferences.edit().putBoolean(MANUAL_GEAR, engine.manualGearEnabled()).apply();
+        render();
     }
 
     private void coldOilSwitch(LinearLayout body) {
@@ -1897,7 +2096,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private void showDiagnosticsSettings(LinearLayout body) {
         section(body, "VEHICLE CONNECTION", "NDash reads the factory feeds while open. It never writes vehicle data.");
         style.below(body, passengerEntry(), 7, -2);
-        style.below(body, settingsButton("Advanced Logs V7  ›", v -> openAdvanced(Page.SETTINGS)), 7, -2);
+        style.below(body, settingsButton("Advanced Logs V9  ›", v -> openAdvanced(Page.SETTINGS)), 7, -2);
         style.below(body, settingsButton("Signal check  ›", v -> openSignals(Page.SETTINGS)), 7, -2);
         style.below(body, settingsButton("Engine signal check  ›", v -> move(Page.ENGINE_CHECK)), 6, -2);
         style.below(body, settingsButton("Reconnect factory feeds", v -> {
@@ -2018,14 +2217,22 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         return foreground && !gearLastMoving ? dctParkFromCurrentPoll(factoryParkObservedAt(now)) : -1;
     }
 
-    private boolean discardParkedWork() {
-        if (dashboardScroll != null) dashboardScroll.cancelHold();
+    private void discardParkedWork() {
         closeSteeringDirection();
         if (lookShare != null) lookShare.checkPark(false);
         if (shiftEditor != null) shiftEditor.losePreviewPark();
+    }
+
+    private boolean pauseMyDash() {
+        // Retire even a pressed or posted action before a later poll can restore eligibility.
+        hideMyDashRecovery();
+        if (dashboardScroll != null) dashboardScroll.cancelHold();
         if (page != Page.MY_DASH_EDIT) return false;
+        MyDashDraft draft = myDashEditor.snapshot();
+        pausedMyDash = foreground && draft.recoverableFor(myCanvas) ? draft : null;
         move(Page.DASH);
-        toast("Park signal unavailable. Dash edits were not saved.");
+        toast(pausedMyDash == null ? "Editing stopped. Dash edits were not saved."
+                : "Editing paused. Resume when safely parked.");
         return true;
     }
 
@@ -2141,26 +2348,107 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         render();
     }
 
+    private FactoryTelemetryFeed.SelectorBatteryDetails myDashStop(long now) {
+        if (!foreground || gearLastMoving || !freshMyDashPoll(now) || factorySpeedAt < gearSpeedAt
+                || hscan.get(Metric.SPEED) != 0f) return null;
+        FactoryTelemetryFeed.SelectorBatteryDetails d = car.selectorBatteryDetails(now);
+        return d != null && d.observedAt == factorySpeedAt && d.frame == hscan ? d : null;
+    }
+
+    private boolean manualEditCompatible(FactoryTelemetryFeed.SelectorBatteryDetails d) {
+        // A clear selector is only a veto check. Never infer a manual car from missing P or the lever.
+        return d != null && !automaticSeen && !engine.automaticDetected()
+                && d.selector.status == FactoryGetter.Status.VALUE && d.selector.raw == 0
+                && (d.park.status == FactoryGetter.Status.NOT_EXPOSED
+                    || (d.park.status == FactoryGetter.Status.VALUE && d.park.raw == 0));
+    }
+
+    private boolean myDashEditingAllowed(long now) {
+        FactoryTelemetryFeed.SelectorBatteryDetails d = myDashStop(now);
+        if (d == null) return false;
+        if (!myDashManual) return labParked(now);
+        return manualEditCompatible(d) && d.handbrake.status == FactoryGetter.Status.VALUE && d.handbrake.raw == 1;
+    }
+
     private boolean canEditMyDash() {
         return page == Page.DASH && dashboard == Dashboard.MY_DASH && myDashEnabled()
-                && myDashView != null && labParked(SystemClock.elapsedRealtime());
+                && myDashView != null && myDashEditingAllowed(SystemClock.elapsedRealtime());
     }
 
     private void openMyDashEditor() {
-        if (canEditMyDash()) move(Page.MY_DASH_EDIT);
+        if (pausedMyDash == null && canEditMyDash()) move(Page.MY_DASH_EDIT);
     }
 
     private void showMyDash(LinearLayout body) {
+        if (pausedMyDash != null && pausedMyDash.saved != myCanvas) pausedMyDash = null;
+        myDashSelector = myDashResults = false;
+        for (int i = 0; i < myCanvas.size(); i++) {
+            MyDashLayout.Gauge gauge = myCanvas.tileAt(i).gauge;
+            myDashSelector |= gauge == MyDashLayout.Gauge.DCT;
+            myDashResults |= gauge.saved();
+        }
         myDashView = new MyDashView(this, style, units, myCanvas);
-        myDashView.showHoldHint();
+        if (pausedMyDash == null) myDashView.showHoldHint();
         myDashView.setSteeringGraphicDirection(steeringDirection);
         // Keep the minimum readable grid on short screens and take all spare height on taller ones.
         body.addView(myDashView, new LinearLayout.LayoutParams(-1, 0, 1));
         DashboardSwipe owner = dashboardScroll;
         owner.enableEditHold(holdProgress, new DashboardSwipe.EditHold() {
-            @Override public boolean allowed() { return owner == dashboardScroll && canEditMyDash(); }
+            @Override public boolean allowed() { return owner == dashboardScroll && pausedMyDash == null && canEditMyDash(); }
             @Override public void open() { if (owner == dashboardScroll) openMyDashEditor(); }
         });
+    }
+
+    private void clearMyDashDraft() {
+        hideMyDashRecovery();
+        if (pausedMyDash != null && myDashView != null) myDashView.showHoldHint();
+        pausedMyDash = null;
+    }
+
+    private void hideMyDashRecovery() {
+        LinearLayout row = myDashRecovery;
+        myDashRecovery = null;
+        if (row != null && row.getParent() instanceof LinearLayout) ((LinearLayout) row.getParent()).removeView(row);
+    }
+
+    private boolean recoveryAllowed() {
+        return pausedMyDash != null && pausedMyDash.saved == myCanvas && hasWindowFocus()
+                && !isFinishing() && !isDestroyed() && dialog == null && tributeUntil == 0 && canEditMyDash()
+                && myDashView.isAttachedToWindow() && myDashView.getParent() instanceof LinearLayout;
+    }
+
+    private void updateMyDashRecovery() {
+        if (pausedMyDash == null) return;
+        if (!recoveryAllowed()) { hideMyDashRecovery(); return; }
+        if (myDashRecovery != null) return;
+        MyDashDraft draft = pausedMyDash;
+        MyDashView view = myDashView;
+        LinearLayout row = style.row();
+        style.share(row, style.title("Editing paused", 17), 1, 0, -2);
+        Button resume = style.button("Resume", v -> recoverMyDash(row, view, draft, true));
+        resume.setSelected(true);
+        resume.setTextColor(style.theme.accent);
+        Button discard = style.button("Discard", v -> recoverMyDash(row, view, draft, false));
+        // A queued DOWN (or a split touch) can arrive after the old row was detached.
+        long shownAt = SystemClock.uptimeMillis();
+        View.OnTouchListener stale = (v, event) -> event.getDownTime() <= shownAt;
+        resume.setOnTouchListener(stale);
+        discard.setOnTouchListener(stale);
+        style.beside(row, resume, 6);
+        style.beside(row, discard, 6);
+        ((LinearLayout) view.getParent()).addView(row, 0, new LinearLayout.LayoutParams(-1, -2));
+        myDashRecovery = row;
+    }
+
+    private void recoverMyDash(LinearLayout row, MyDashView view, MyDashDraft draft, boolean resume) {
+        if (row != myDashRecovery || view != myDashView || draft != pausedMyDash) return;
+        if (row.getParent() != view.getParent() || !row.isAttachedToWindow() || !row.isShown()
+                || !row.hasWindowFocus() || !recoveryAllowed()) {
+            hideMyDashRecovery();
+            return;
+        }
+        if (resume) move(Page.MY_DASH_EDIT);
+        else clearMyDashDraft();
     }
 
     private boolean freshMyDashPoll(long now) {
@@ -2215,14 +2503,56 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         if (old != null) old.dismiss();
     }
 
+    private void refreshMyDashRuns() {
+        // A view replacement invalidates even an outstanding read for the same page.
+        final MyDashView view = myDashView;
+        final MyDashEditor editor = myDashEditor;
+        myDashData.runs(Collections.emptyList());
+        files.execute(() -> {
+            try {
+                List<RunHistory.Entry> index = RunHistory.list(runsDirectory);
+                ui.post(() -> {
+                    if (isDestroyed() || view != myDashView || editor != myDashEditor) return;
+                    myDashData.runs(index);
+                    requestRefresh();
+                });
+            } catch (IOException unavailable) {
+                ui.post(() -> {
+                    if (!isDestroyed() && foreground && view == myDashView && editor == myDashEditor) {
+                        toast("Saved timing results unavailable. Check Run history.");
+                    }
+                });
+            }
+        });
+    }
+
     private MyDashEditor createMyDashEditor() {
-        return new MyDashEditor(this, style, units, myCanvas,
-                () -> page == Page.MY_DASH_EDIT && labParked(SystemClock.elapsedRealtime()), next -> {
-                    if (page != Page.MY_DASH_EDIT || !labParked(SystemClock.elapsedRealtime())) return;
-                    myCanvas = next;
-                    preferences.edit().putString(MY_DASH_LAYOUT, next.encode()).apply();
-                    move(Page.DASH);
-                }, () -> move(Page.DASH));
+        final int request = requestId;
+        MyDashLayout saved = myCanvas;
+        MyDashEditor.ParkCheck allowed = () -> {
+            if (!foreground || !current(Page.MY_DASH_EDIT, request) || isFinishing()) return false;
+            if (saved == myCanvas && myDashEditingAllowed(SystemClock.elapsedRealtime())) return true;
+            // A touch, picker or final Save check may discover expiry before the next frame.
+            pauseMyDash();
+            return false;
+        };
+        MyDashEditor editor = new MyDashEditor(this, style, units, myCanvas, allowed, next -> {
+            String wire = next.encode();
+            if (!allowed.allowed()) return;
+            myCanvas = next;
+            preferences.edit().putString(MY_DASH_LAYOUT, wire).apply();
+            move(Page.DASH);
+        }, () -> {
+            if (current(Page.MY_DASH_EDIT, request)) move(Page.DASH);
+        }, () -> {
+            if (allowed.allowed()) {
+                myDashData.clearPeaks();
+                requestRefresh();
+            }
+        }, pausedMyDash);
+        pausedMyDash = null;
+        editor.setSteeringGraphicDirection(steeringDirection);
+        return editor;
     }
 
     private void showShareLook(LinearLayout body) {
@@ -2269,6 +2599,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void applySharedPreset(DashPreset preset) {
         if (!lookParked() || documentBusy) return;
+        clearMyDashDraft();
         myCanvas = preset.canvas;
         SharedPreferences.Editor editor = preferences.edit().putString(MY_DASH_LAYOUT, myCanvas.encode());
         LookCode.Look look = preset.look;
@@ -2652,13 +2983,23 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                 ? legacy : Float.NaN;
     }
 
+    private boolean selectorVisible() {
+        // A dialog can already be open before the dashboard loses window focus.
+        if (!hasWindowFocus() || dialog != null) return false;
+        if (live != null) return live.selectorVisible();
+        if (track != null) return track.selectorVisible();
+        return myDashView != null && myDashSelector && myDashView.selectorVisible();
+    }
+
+    // A scroll or resize can hide and reveal the digits between frames. Only present() may restore them.
+    private void clearHiddenSelector() {
+        AdvancedLog token = gearFeedback.advancedScope();
+        if (token != null && !selectorVisible()) token.hideDisplay();
+    }
+
     private void clearRecordedSelector() {
         AdvancedLog token = gearFeedback.advancedScope();
         if (token != null) token.hideDisplay();
-    }
-
-    private ConfirmedDctSelector.Readout mainSelector(long now) {
-        return engine.displaySelector(now, freshLegacySelector(now), factoryParkConfirmed(now), mainReceipt);
     }
 
     private boolean factoryParkConfirmed(long now) {
@@ -2701,6 +3042,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         FactoryTelemetryFeed.SelectorBatteryDetails d = carStatus == FactoryTelemetryFeed.Status.LIVE
                 && factorySpeedAt >= gearSpeedAt ? car.selectorBatteryDetails(now) : null;
         boolean paired = d != null && d.frame == hscan && d.observedAt == factorySpeedAt;
+        clearHiddenSelector();
         gearFeedback.pollAdvanced(now, hscan, paired ? factorySpeedAt : -1,
                 paired && d.selector.status == FactoryGetter.Status.VALUE ? d.selector.raw : Float.NaN,
                 paired && d.park.status == FactoryGetter.Status.VALUE ? d.park.raw : Float.NaN,
@@ -2821,7 +3163,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             style.below(body, style.button("Discard unreadable copy", v -> confirmDiscardGearReport()), 5, -2);
         } else if (!feedbackShownActive) {
             boolean manual = advancedTransmission == GearFeedback.Transmission.MANUAL;
-            section(body, "ADVANCED LOGS V7", "Signal discovery and gear included. Up to 10 minutes while NDash is open. "
+            section(body, "ADVANCED LOGS V9", "Compare signal delivery while stopped and moving. Up to 10 minutes with NDash open. "
                     + (manual ? "Start and review safely parked with fresh stopped speed." : "Start and review with fresh stopped speed and factory Park."));
             style.below(body, style.button("Start advanced log", v -> confirmAdvanced()), 7, -2);
             section(body, "OPTIONAL NOTES", "Only choose 6MT if there is a clutch pedal. DCT M mode is not 6MT.");
@@ -2857,8 +3199,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         final OctaneEvidence.CalibrationNote calibration = advancedCalibration;
         showDialog(dialogBuilder().setTitle("Record a private log?")
                 .setMessage((manual ? "Confirm this is a clutch-pedal car, safely parked. " : "Confirm you are safely parked. ")
-                        + "Records software details, speed, available vehicle readings, selected notes, gear evidence, feed health and public signal names. "
-                        + "Names are not measurements. No VIN, GPS, ECU scan or upload.\n\n"
+                        + "Records software, notes, speed, gear and available readings. Compares stopped and moving data, 10-second activity and receipts before and after automatic listener retries. "
+                        + "Lists factory names and changing packet positions, including change counts for positions 20 and 21, not their values or full packets. "
+                        + "Names are leads, not measurements. No VIN, GPS, ECU scan or upload.\n\n"
                         + "Private until you review and export to USB. Saved drives and runs are optional. You decide whether to share the file. "
                         + "Stops after 10 minutes or on leaving NDash. Do not use the screen while moving.")
                 .setNegativeButton("Cancel", null).setPositiveButton("I accept · Start", (d, n) -> {
@@ -2881,7 +3224,10 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                             if (gearFeedback.advancedScope() != token) return;
                             VehicleDiscovery discovery = new VehicleDiscovery();
                             String names = SignalInventory.collect(loader, discovery);
-                            token.inventory(names, CaptureCandidates.scan(loader), discovery, SystemClock.elapsedRealtime());
+                            if (gearFeedback.advancedScope() != token) return;
+                            String deep = DeepInventory.collect(loader);
+                            if (gearFeedback.advancedScope() != token) return;
+                            token.inventory(names, CaptureCandidates.scan(loader), discovery, deep, SystemClock.elapsedRealtime());
                         });
                     } catch (RejectedExecutionException busy) { /* Report marks inventory not completed. */ }
                     move(Page.DASH);
@@ -2932,8 +3278,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private void showOctaneLog(LinearLayout body) {
         OctanePreview.showStatus(body, style);
         octaneMonitor = new OctanePreview.LivePanel(body, style, units);
-        section(body, "BASELINE EVIDENCE", "Speed, RPM, pedal, estimated boost and optional refuel notes are included in Advanced Logs V7. No ECU learning value is available.");
-        style.below(body, style.button("Advanced Logs V7  ›", v -> openAdvanced(Page.OCTANE)), 5, -2);
+        section(body, "BASELINE EVIDENCE", "Speed, RPM, pedal, estimated boost and optional refuel notes are included in Advanced Logs V9. No ECU learning value is available.");
+        style.below(body, style.button("Advanced Logs V9  ›", v -> openAdvanced(Page.OCTANE)), 5, -2);
         OctanePreview.showStockReference(body, style);
         OctanePreview.showGuide(body, style);
     }
@@ -3063,7 +3409,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             style.share(row, next, 1, 6, -2);
             style.below(body, row, 5, -2);
         }
-        TextView preview = style.label(gearPreview.page(gearPreviewPage), 14, palette.text);
+        TextView preview = style.label(gearPreview.displayPage(gearPreviewPage), 14, palette.text);
         preview.setTypeface(android.graphics.Typeface.MONOSPACE);
         preview.setTextIsSelectable(true);
         style.below(body, preview, 8, -2);
@@ -3259,10 +3605,11 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private void openSelectorBatteryDetails() {
-        FactoryTelemetryFeed.SelectorBatteryDetails details = car.selectorBatteryDetails(SystemClock.elapsedRealtime());
+        long now = SystemClock.elapsedRealtime();
+        FactoryTelemetryFeed.SelectorBatteryDetails details = car.selectorBatteryDetails(now);
         String report = details == null ? "No recent factory poll.\n" + carStatus.label : details.describe();
         showDialog(dialogBuilder().setTitle("Selector & 12V details")
-                .setMessage(report + car.selectorHistory() + "\n\nSelector position is not the engaged gear. 12V is charge level, not voltage."
+                .setMessage(report + "\n" + charge.describe(now) + car.selectorHistory() + "\n\nSelector position is not the engaged gear. 12V is charge level, not voltage."
                         + "\n\nSnapshot at opening. View while parked; reopen to refresh.")
                 .setPositiveButton("Close", null));
     }
@@ -3367,6 +3714,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private void showDialog(AlertDialog.Builder builder) {
         if (dialog != null) dialog.dismiss();
         modalGeneration++;
+        hideMyDashRecovery();
+        clearRecordedSelector();
         dialog = builder.show();
         dialog.setOnDismissListener(window -> { if (dialog == window) dialog = null; });
     }
@@ -3402,6 +3751,21 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         requestId++;
         loading = false;
         render();
+    }
+
+    // Some radios reject Android's finishActivity call. Keep the app alive for
+    // the normal pause/resume handoff instead of losing LAST MODE in a crash.
+    @Override public void finish() {
+        try {
+            super.finish();
+        } catch (SecurityException denied) {
+            try {
+                if (moveTaskToBack(false)) return; // Only background our own root task.
+            } catch (SecurityException unavailable) {
+                // The radio can refuse both actions. Let the user choose Home.
+            }
+            toast("Use Home to leave NDash.");
+        }
     }
 
     @Override public void onBackPressed() {

@@ -11,6 +11,28 @@ public final class RadioSnapshotTest {
         try { RadioSnapshot.read(bytes); throw new AssertionError("decoded invalid radio snapshot"); }
         catch (IOException expected) { }
     }
+    private static void canvasAndGarage() throws Exception {
+        GarageProfiles.Setup setup = new GarageProfiles.Setup(DashboardTheme.CARBON, null, false,
+                new DashboardLayout().save(), RpmRedline.DEFAULT_RPM, ShiftLab.defaults());
+        GarageProfiles garage = GarageProfiles.restore(null);
+        for (int i = 0; i < GarageProfiles.MAX_PROFILES; i++) garage = garage.add("Setup " + i, setup);
+        String profiles = garage.assign(true, "Setup 4").assign(false, "Setup 1").save();
+        String legacy = "v1;STEERING,STEERING_ROAD,3,2,3,2;RPM,RETRO,0,0,2,2";
+        String dense = MyDashLayout.preset(MyDashLayout.Preset.PIT_WALL).encode();
+        for (String wire : new String[]{legacy, dense}) {
+            Map<String,Object> settings = new LinkedHashMap<>();
+            settings.put("mydash.layout.v1", wire);
+            settings.put(GarageProfiles.PREF, profiles);
+            settings.put("mydash.enabled.v1", false);
+            Map<String,Object> restored = RadioSnapshot.read(RadioSnapshot.write(settings));
+            check(settings.equals(restored), "saved layout and opt-in survive independently");
+            check(MyDashLayout.parse((String) restored.get("mydash.layout.v1")).encode().equals(wire), "same layout key, exact bytes");
+            GarageProfiles copy = GarageProfiles.restore((String) restored.get(GarageProfiles.PREF));
+            check(copy.save().equals(profiles) && "Setup 4".equals(copy.assignedName(true))
+                    && "Setup 1".equals(copy.assignedName(false)), "full Garage and both bindings stay separate from the canvas");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Map<String,Object> settings = new LinkedHashMap<>();
         for (String key : new String[]{"driveModeClock", "driveModeTheme", "driveModeBadge", "dashboard.buttons.hidden.v1", "mydash.enabled.v1", "look.custom.active"}) settings.put(key, true);
@@ -34,6 +56,7 @@ public final class RadioSnapshotTest {
             input.put("theme", bad);
             try {RadioSnapshot.write(input);throw new AssertionError("saved invalid preference");} catch (IOException expected) { }
         }
+        canvasAndGarage();
         System.out.println("PASS: radio snapshot allowlist, Unicode, empty, tampering, type and size bounds.");
     }
 }

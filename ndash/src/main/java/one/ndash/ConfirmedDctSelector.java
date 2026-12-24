@@ -11,12 +11,16 @@ final class ConfirmedDctSelector {
     enum Readout {
         UNAVAILABLE(PerformanceTelemetry.UNAVAILABLE), PARK("P"), REVERSE("R"), NEUTRAL("N"), DRIVE("D"),
         M1("M1", true), M2("M2", true), M3("M3", true), M4("M4", true),
-        M5("M5", true), M6("M6", true), M7("M7", true), M8("M8", true);
+        M5("M5", true), M6("M6", true), M7("M7", true), M8("M8", true),
+        D1("D1", true), D2("D2", true), D3("D3", true), D4("D4", true),
+        D5("D5", true), D6("D6", true), D7("D7", true), D8("D8", true);
 
         final String label;
         final boolean targetGear;
         Readout(String label) { this(label, false); }
         Readout(String label, boolean targetGear) { this.label = label; this.targetGear = targetGear; }
+
+        String dctCaption() { return targetGear ? "DCT target" : "DCT selector"; }
 
         static Readout position(float value) {
             if (value == 0) return PARK;
@@ -42,9 +46,12 @@ final class ConfirmedDctSelector {
 
     private final boolean matched;
     private long observedAt = -1;
+    private Receipt.Owner receiptOwner;
+    private Receipt.Presentation presentation;
     private ProfileEvent profile;
     private int primary = -1;
     private int manualTarget;
+    private boolean contradicted;
     private boolean parkCorroborated;
     private Detection detection;
     private int shapeLength, captionLength;
@@ -59,8 +66,16 @@ final class ConfirmedDctSelector {
         return "wp_daudioplus_cn7npe_ca".equals(product) && "eng.vmadmin.20260507.105519".equals(incremental);
     }
 
-    synchronized boolean accept(byte[] packet, long now) {
-        if (now < 0 || now < observedAt) return false;
+    boolean accept(byte[] packet, long now) { return accept(packet, now, null); }
+
+    synchronized boolean accept(byte[] packet, long now, Receipt.Owner owner) {
+        return now >= observedAt && receive(packet, now, owner, null);
+    }
+
+    // The receiver already admitted this entry in listener order; the clock is its lease.
+    synchronized boolean receive(byte[] packet, long now, Receipt.Owner owner, DctSelectorPreview.ParkSnapshot poll) {
+        if (now < 0) return false;
+        receiptOwner = owner;
         if (!matched) {
             // Session-only receive evidence. Never decode contents or qualify DCT on packet length.
             shapeLength = packet == null ? 0 : packet.length;
@@ -69,11 +84,29 @@ final class ConfirmedDctSelector {
         }
         int next = primaryCode(packet);
         int target = next == M_MODE_CANDIDATE ? agreedTarget(packet) : 0;
-        boolean changed = next != primary || target != manualTarget || now - observedAt >= DISPLAY_AGE_MS;
+        boolean refused = poll != null && poll.opposes(next, now);
+        boolean changed = next != primary || target != manualTarget || refused != contradicted || now - observedAt >= DISPLAY_AGE_MS;
+        if (changed) retirePresentation();
+        contradicted = refused;
         observedAt = now;
         primary = next;
         manualTarget = target;
         return changed;
+    }
+
+    // A later missing round cannot uncover an opposed main-only range. Keep the
+    // code as negative evidence against Park until its original deadline.
+    synchronized void delivered(DctSelectorPreview.ParkSnapshot poll, long now) {
+        if (poll.opposes(primary, now)) {
+            contradicted = true;
+            retirePresentation();
+        }
+        if (primary == 0 && poll.observedAt < 0) retirePresentation();
+    }
+
+    private void retirePresentation() {
+        if (presentation != null) presentation.retired = true;
+        presentation = null;
     }
 
     static int primaryCode(byte[] packet) { return packet != null && packet.length == 41 ? packet[19] & 255 : -1; }
@@ -172,26 +205,57 @@ final class ConfirmedDctSelector {
 
     /** UI-owned scratch for one frame. A callback can change the selector as soon as sampling returns. */
     static final class Receipt {
+        // An opaque tag, never a reference back to the capture. Only the recorder
+        // compares it; arming or stopping cannot change a live label or its lease.
+        static final class Owner {}
+        static final Owner LIVE_ONLY = new Owner();
+        private Owner owner;
+        // A conflict can revoke a presentation even in the same millisecond. The
+        // sampled label and timestamp remain a snapshot, never renewed by a later callback.
+        static final class Presentation {
+            final Readout reading;
+            volatile boolean retired;
+            Presentation(Readout reading) { this.reading = reading; }
+        }
+        Presentation presentation;
         private String label;
         private long at = -1;
 
-        void clear() { set(null, -1); }
-        void set(String label, long at) { this.label = label; this.at = at; }
-        long forLabel(String shown) { return label != null && label.equals(shown) ? at : -1; }
+        void clear() { set(null, -1, null); }
+        void set(String label, long at, Owner owner) {
+            this.label = label; this.at = at; this.owner = owner; presentation = null;
+        }
+        Presentation forDisplay(Readout shown) {
+            return presentation != null && presentation.reading == shown ? presentation : null;
+        }
+        long forCapture(String shown, Owner capture) {
+            // Standalone, timestamped inputs have no receiver. Every listener
+            // receipt is tagged, including those with no capture at entry.
+            if (presentation != null && presentation.retired) return -1;
+            return owner == null || owner == capture ? forLabel(shown) : -1;
+        }
+        long forLabel(String shown) {
+            if (label == null || !label.equals(shown)) return -1;
+            // A numbered Drive cannot survive a listener handoff even as a UI receipt.
+            return presentation != null && presentation.retired && presentation.reading.targetGear
+                    && label.charAt(0) == 'D' ? -1 : at;
+        }
     }
 
     synchronized Readout dashboardReadout(long now, float legacy, boolean fresh, boolean parkConfirmed, Receipt receipt) {
         Readout result = dashboardReadout(now, legacy, fresh, parkConfirmed);
         // An unqualified legacy fallback or independent Park without a fresh zero isn't a DCT receipt.
         if (qualified() && result != Readout.UNAVAILABLE && (result != Readout.PARK || primaryAt(now) == 0)) {
-            receipt.set(result.label, observedAt);
+            receipt.set(result.label, observedAt, receiptOwner);
+            if (presentation == null) presentation = new Receipt.Presentation(result);
+            receipt.presentation = presentation;
         } else receipt.clear();
         return result;
     }
 
     synchronized Readout dashboardReadout(long now, float legacy, boolean fresh, boolean parkConfirmed) {
         // Legacy zero isn't a Park observation; use the independent Park gate instead.
-        if (qualified() && hasManualTarget(primaryAt(now))
+        if (qualified() && !contradicted && hasManualTarget(primaryAt(now))
                 && !parkConfirmed && !(fresh && (legacy == 1 || legacy == 2))) {
             return TARGETS[manualTarget - 1];
         }
@@ -202,12 +266,16 @@ final class ConfirmedDctSelector {
     static final class Diagnostic {
         final ProfileEvent profile;
         final long profileAgeMs, callbackAgeMs;
+        final long callbackAt;
+        final Receipt.Owner receiptOwner;
         final Detection qualification;
         final Readout readout;
 
-        Diagnostic(ProfileEvent profile, long profileAgeMs, long callbackAgeMs, Detection qualification, Readout readout) {
+        Diagnostic(ProfileEvent profile, long profileAgeMs, long callbackAgeMs, Detection qualification, Readout readout,
+                   long callbackAt, Receipt.Owner receiptOwner) {
             this.profile = profile; this.profileAgeMs = profileAgeMs;
             this.callbackAgeMs = callbackAgeMs; this.qualification = qualification; this.readout = readout;
+            this.callbackAt = callbackAt; this.receiptOwner = receiptOwner;
         }
     }
 
@@ -216,7 +284,7 @@ final class ConfirmedDctSelector {
         long profileAge = profile != null && now >= profile.observedAt ? now - profile.observedAt : -1;
         long callbackAge = observedAt >= 0 && now >= observedAt ? now - observedAt : -1;
         return new Diagnostic(profileAge < 0 ? null : profile,
-                profileAge, callbackAge, detection, dashboardReadout(now, legacy, fresh, parkConfirmed));
+                profileAge, callbackAge, detection, dashboardReadout(now, legacy, fresh, parkConfirmed), observedAt, receiptOwner);
     }
 
     synchronized float dashboardSelector(long now, float legacy, boolean fresh, boolean parkConfirmed) {
@@ -225,6 +293,7 @@ final class ConfirmedDctSelector {
         }
         int code = primaryAt(now);
         if (parkConfirmed) return ((code >= 5 && code <= 7) || hasManualTarget(code)) ? Float.NaN : 0;
+        if (contradicted) return Float.NaN;
         int position;
         switch (code) {
             case 5: position = 3; break;

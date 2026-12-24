@@ -6,8 +6,8 @@ import java.util.zip.CRC32;
 
 /** A versioned, cosmetic-only code; the checksum detects typos, not authenticity. */
 final class LookCode {
-    static final int MAX_LENGTH = 960;
-    private static final int MAX_CANVAS = 512;
+    private static final int MAX_CANVAS = MyDashLayout.MAX_ENCODED_LENGTH;
+    static final int MAX_LENGTH = MAX_CANVAS + 448; // Same allowance for the palette, Street layout and envelope.
     private static final String PREFIX = "NDL1";
     interface CanvasFormat { boolean valid(String canvas); }
 
@@ -36,7 +36,12 @@ final class LookCode {
     }
 
     static Look decode(String raw, CanvasFormat format) {
-        if (raw == null || raw.length() > MAX_LENGTH) return null;
+        if (raw == null || raw.length() > MAX_LENGTH || format == null) return null;
+        // Only ordinary clipboard whitespace is allowed, not e.g. a NUL that String.trim would drop.
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if ((c < ' ' || c > '~') && c != '\t' && c != '\r' && c != '\n') return null;
+        }
         String value = raw.trim();
         int end = value.lastIndexOf('|');
         if (end < 0 || value.length() - end != 9) return null;

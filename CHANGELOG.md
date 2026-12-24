@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.4.11 · Android build 48
+
+Upgrading from the previous public version, 0.4.6? This update also includes My Dash 2.0, Advanced Logs V9, DCT paddle targets and the opt-in 6MT gear trial described in the field builds below.
+
+- **12V charge:** When the usual factory reading is missing, NDash checks two alternatives in the body control module. See the selected source under **Settings → Diagnostics → Signal check → Selector & 12V details**. This is estimated state of charge, not voltage. Access depends on the radio. Missing and expired readings show a dash.
+
+- **Drive mode:** The last recognized mode can now survive a brief exit and a second app switch while NDash reconnects. If the first factory read misses, NDash can check once more with fresh RPM. A new recognized factory mode takes priority over the remembered one. If Android refuses to close NDash, the app tries to go into the background instead of crashing and losing the mode.
+- A red parking-brake symbol beside the clock now shows when the mechanical handbrake is set. It works on all four dashboards on compatible DCT and 6MT cars, independently of 6MT editing.
+- Added **60–130 mph** to Drag. You can arm all five targets while moving on a closed course. The rolling timer waits for the next upward crossing of 60 mph and saves completed runs separately. Standing starts wait for a stop and the next launch.
+- My Dash editing now requires exactly zero speed and **P** on DCT, or exactly zero speed and the **handbrake set** with 6MT editing enabled. Completed edits and Undo still survive a brief signal interruption in the app.
+
+## 0.4.10 · Android build 44 · Private field test
+
+- Added an opt-in 6MT gear trial to Street and Track on selected Elantra N builds. N Mode numbers carry a question mark. No RPM, logging or DCT change is required.
+- Removed calibration captions from dashboards, My Dash accessibility descriptions, the Octane monitor, Signal check and the boost graph comparison. Gauge values, units and freshness checks are unchanged.
+- Advanced Logs V9 uses a shorter explanation for raw values. Reviewing an older report changes only the displayed note, not the saved or exported file.
+
+## 0.4.9 · Android build 43 · Private field test
+
+- **My Dash** keeps completed edits and Undo history in memory if Park or stopped speed drops out. Tap **Resume** once NDash confirms both again. Your saved layout stays unchanged until you tap **Save My Dash**.
+- Street, Track and the My Dash DCT tile can show **D1–D8** during a paddle override in Drive. When the factory reports ordinary Drive again, the display returns to **D** automatically. Manual mode still shows **M1–M8**. Numbers are factory targets, not measured engagement.
+- NDash must see a fresh **D** before the override. The number requires matching targets in a continuous stream of compatible packets and expires after 500 ms without a fresh reading.
+- Opt-in **Advanced Logs V9** can record a visible target such as **D3** in the existing display columns. Data sources, raw diagnostic limits, permissions, 6MT and Park checks are unchanged.
+
+## 0.4.8 · Android build 42 · Private USB field test
+
+- **My Dash 2.0** has a finer 12 × 8 grid for up to 16 gauges. Start with Daily, Track or Pit Wall. Hold for three seconds while parked, then drag, resize or tap a gauge to customize it. Undo changes before saving. Legacy layouts still load in their original positions.
+- Mix live values, session highs, live + peak and low/high ranges. Customize the face, digit size, accent and label independently. Automatic faces adapt as you resize. My Dash peaks can be cleared separately. They do not replace drive logs or saved timed runs.
+- Add the qualified DCT selector or target, combined G, oil minus coolant, and recent or best archived runs. These are existing signals, calculations and saved results, not additional ECU sensors. A dash means unavailable, not zero.
+- **Advanced Logs V9** compares stopped and moving coverage with listener and callback activity, including changes in 41-byte gear messages. This helps compare missing RPM and boost against a working car without assuming a declaration or changing byte is a reading. Private, opt-in, no new vehicle requests. No N-Line gauge fix is claimed.
+- Previous reports remain readable in their original formats. New reports export as `NDash-advanced-v9-*.txt`. Before updating, export the drives, reports, runs and looks you want to keep. NEMESIS Manager can remove app data during updates.
+
+## 0.4.7 · Android build 41 · USB field test
+
+- **Advanced Logs V8** adds Deep signal discovery to the existing consented report. Check which factory signal names and listener signatures the radio exposes without calling unfamiliar methods or reading constant values.
+- Review **RPM and estimated boost separately**. See whether the regular app received its power feed, which readings it accepted, their local rate, changes and age at stop. Changing packet positions are recorded by source and length, never as whole payloads.
+- Keep earlier private reports readable and exportable in their original format. A new report exports as `NDash-advanced-v8-*.txt`.
+- No change to live gauges, polling, selector qualification or vehicle permissions. This build investigates missing N-Line readings; it does not add an unverified RPM or boost fallback.
+
 ## 0.4.6 · Android build 40
 
 Includes the 0.4.2–0.4.5 work below for users coming from 0.4.1.

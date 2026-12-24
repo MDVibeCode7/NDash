@@ -19,7 +19,7 @@ import one.ndash.PerformanceTelemetry.Metric;
 final class RunHistory {
     static final int LIMIT = 50;
     private static final int MAX_SAMPLES = 1024;
-    private static final Pattern NAME = Pattern.compile("NDash-run-([0-9]{1,16})-(MPH_60|KMH_100|MILE_8|MILE_4)"
+    private static final Pattern NAME = Pattern.compile("NDash-run-([0-9]{1,16})-(MPH_60|KMH_100|MPH_60_130|MILE_8|MILE_4)"
             + "-([0-9]{1,5})(?:-s([0-9]{1,5})-e([0-9]{1,5})-v([0-9]{1,4}))?-[0-9a-f]{32}\\.csv");
 
     static final class Entry {
@@ -57,11 +57,12 @@ final class RunHistory {
             if (sealed || seenAt != timer.observedSpeedAt() || seenAt <= lastObservation
                     || Float.isNaN(frame.get(Metric.SPEED))) return;
             if (timer.phase() == Phase.ARMED) {
-                stopped = frame;
+                // Only standing starts anchor a stopped sample at zero. Never retime an approach sample.
+                if (!target.rolling() && !timer.waitingForStop()) stopped = frame;
                 lastObservation = seenAt;
                 return;
             }
-            long elapsed = timer.timeFromMovement(seenAt);
+            long elapsed = timer.timeFromStart(seenAt);
             if (elapsed < 0) return;
             lastObservation = seenAt;
             if (trace.size() == 0 && elapsed > 0 && stopped != null) trace.add(new SessionLog.Sample(0, stopped));

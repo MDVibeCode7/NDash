@@ -27,6 +27,9 @@ public final class LookCodeTest {
         need(LookCode.decode(seal("NDL1|CARBON|v1:ARCTIC:012345:-:-|" + layout.save() + "|v1"), FORMAT) == null,
                 "a custom look based on a different theme is rejected");
         need(LookCode.decode(seal(base + new String(new char[2000]).replace('\0', 'a')), FORMAT) == null, "oversized clipboard contents are refused");
+        for (String bad : new String[]{code + '\0', "\u0001" + code, code + "\u000c", code + "\u007f", "\u00a0" + code}) {
+            need(LookCode.decode(bad, FORMAT) == null, "only ordinary clipboard whitespace may be trimmed");
+        }
         LookCode.Look preset = LookCode.decode(LookCode.encode(DashboardTheme.ARCTIC, null, new DashboardLayout(), "v1"), FORMAT);
         need(preset != null && preset.theme == DashboardTheme.ARCTIC && preset.custom == null, "preset and empty canvas round-trip");
         System.out.println("PASS: exact cosmetic codes, checksum, canonical geometry and strict privacy field allowlist.");

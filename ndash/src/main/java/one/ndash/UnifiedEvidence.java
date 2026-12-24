@@ -156,7 +156,7 @@ final class UnifiedEvidence {
                 "hscan_charge_out_of_range", "listener_session_attempts_at_snapshot"};
         int present = 0;
         for (String name : names) if (report.contains("\n" + name + "=")) present++;
-        if (present == 0) return true;
+        if (present == 0) return !AdvancedLog.hasDeep(report);
         if (present != names.length) return false;
         if (!validMean(report, names[0], "hscan_max_round_gap_ms", rounds - 1, 1)
                 || !validMean(report, names[1], "hscan_max_delivery_age_ms", rounds, 0)
@@ -187,9 +187,11 @@ final class UnifiedEvidence {
     /** Consume each table once. An intervening comment or blank line closes the block;
      * checking only the first line after it would miss stray rows later in the report. */
     private static boolean rowBlocksComplete(String report) {
-        boolean v7 = AdvancedLog.isV7(report);
+        boolean v7 = AdvancedLog.hasDiscovery(report);
         VehicleDiscovery.Validation discovery = v7 ? new VehicleDiscovery.Validation() : null;
-        int at = v7 ? AdvancedLog.HEADER.length() : AdvancedLog.V6_HEADER.length();
+        int at = AdvancedLog.isV9(report) ? AdvancedLog.HEADER.length()
+                : AdvancedLog.isV8(report) ? AdvancedLog.V8_HEADER.length()
+                : v7 ? AdvancedLog.V7_HEADER.length() : AdvancedLog.V6_HEADER.length();
         int first = v7 ? 0 : 2;
         int rounds = v7 ? count(report,"hscan_rounds") : 0;
         if (v7 && (rounds<0 || count(report,"hscan_expired")<0 || count(report,"hscan_read_rows")!=HscanEvidence.channels())) return false;
@@ -230,7 +232,20 @@ final class UnifiedEvidence {
             if (i==0 && !discovery.complete(rows)) return false;
             if (table.countKey != null && rows != count(report, table.countKey)) return false;
         }
-        String footer = v7 ? AdvancedLog.FOOT : AdvancedLog.V6_FOOT;
+        if (AdvancedLog.hasDeep(report)) {
+            at = AdvancedLog.validateDeep(report, at);
+            if (at < 0) return false;
+            at = PacketChanges.validate(report, at);
+            if (at < 0) return false;
+            at = SignalActivity.validate(report, at);
+            if (at < 0) return false;
+        }
+        if (AdvancedLog.isV9(report)) {
+            at = ComparisonEvidence.validate(report, at);
+            if (at < 0) return false;
+        }
+        String footer = AdvancedLog.isV9(report) ? AdvancedLog.FOOT
+                : AdvancedLog.isV8(report) ? AdvancedLog.V8_FOOT : v7 ? AdvancedLog.V7_FOOT : AdvancedLog.V6_FOOT;
         return report.startsWith(footer, at) && at + footer.length() == report.length();
     }
 
@@ -286,10 +301,10 @@ final class UnifiedEvidence {
         return commas == 0 ? end : -1;
     }
 
-    private static int count(String report, String field) {
+    static int count(String report, String field) {
         String key = "\n" + field + "=";
         int start = report.indexOf(key);
-        int boundary = report.indexOf("\n" + TABLES[AdvancedLog.isV7(report) ? 0 : 2].header);
+        int boundary = report.indexOf("\n" + TABLES[AdvancedLog.hasDiscovery(report) ? 0 : 2].header);
         if (start < 0 || start >= boundary || report.indexOf(key, start + 1) >= 0) return -1;
         start += key.length();
         int end = report.indexOf('\n', start);

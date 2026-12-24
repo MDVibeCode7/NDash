@@ -60,7 +60,7 @@ final class TrackDashboard extends LinearLayout {
         int valueSize = wide ? 44 : 34;
         oil = readout(style, units, actions, Metric.OIL_TEMP, "ENGINE OIL", null, null, valueSize);
         coolant = readout(style, units, actions, Metric.COOLANT_TEMP, "COOLANT", null, null, valueSize);
-        boost = readout(style, units, actions, Metric.BOOST, "TURBO BOOST", null, "Scale unverified", valueSize);
+        boost = readout(style, units, actions, Metric.BOOST, "TURBO BOOST", null, null, valueSize);
         peak = readout(style, units, actions, Metric.SPEED, "PEAK SPEED", "Peak speed", "Since NDash opened", valueSize);
         if (sideBySide) {
             LinearLayout readings = style.row();
@@ -96,15 +96,17 @@ final class TrackDashboard extends LinearLayout {
         if (size.height != height) { size.height = height; upper.setLayoutParams(size); }
     }
 
+    boolean selectorVisible() { return selector.valueVisible(); }
+
     void previewSelector(DctSelectorPreview.Sample preview) { selector.preview(preview); }
 
     void show(Frame frame, float peakSpeed, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
-              ConfirmedDctSelector.Readout gear) {
+              ConfirmedDctSelector.Readout gear, String manualGear) {
         tach.shiftLamp.show(shift);
         shiftAccent.show(shift);
         tach.show(frame.get(Metric.RPM));
         speed.show(frame.get(Metric.SPEED), false);
-        selector.show(gear);
+        selector.show(gear, manualGear);
         boost.show(frame.get(Metric.BOOST), false);
         peak.show(peakSpeed, false);
         oil.show(temperatures.oil.display(now), temperatures.oil.state(now) == State.HELD);

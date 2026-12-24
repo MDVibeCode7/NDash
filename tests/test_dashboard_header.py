@@ -25,6 +25,23 @@ assert custom.count('groupTile(grid,') + custom.count('grid.add(') == 8
 assert 'openSettingsGroup(settingsGroup.parent)' in app
 assert 'if (!modeThemeEnabled) return;' in app.split('private void showDriveMode(', 1)[1].split('"THEME ASSIGNMENTS"', 1)[0]
 assert 'new Switch(' in (root / 'SettingsTiles.java').read_text()
+assert 'HeaderArtwork.ParkingBrake' in app, 'missing shared mechanical parking-brake lamp'
+assert 'Parking brake applied' in (root / 'HeaderArtwork.java').read_text()
+assert 'car.parkingBrakeApplied(now)' in app, 'the header must use the live display signal'
+assert 'getEPBStatus' not in (root / 'FactoryTelemetryFeed.java').read_text()
+assert 'getEPBStatus' not in (root / 'ParkingBrakeLamp.java').read_text()
 for path in ['NDashActivity.java', 'DashboardTheme.java']:
     assert not re.search(r'"[^"\n]*\bPerformance\b', (root / path).read_text()), path
 print('PASS: six Settings sections, eight customization choices, permanent mode badge, no old wordmark, swipe-first navigation, paired clock by default, separate theme control.')
+
+# Check visible strings, including labels drawn on Canvas and spoken descriptions.
+notices = re.compile(r'\b(?:(?:un)?calibrated|scale (?:un)?verified|not a percentage)\b', re.I)
+hits = []
+for path in root.rglob('*.java'):
+    literals = re.findall(r'"([^"\n]*)"', path.read_text())
+    hits.extend((path.name, label) for label in literals if notices.search(label))
+for path in (root.parents[2] / 'res').rglob('*.xml'):
+    hits.extend((path.name, line) for line in path.read_text().splitlines() if notices.search(line))
+assert not hits, 'Unexpected gauge notices: ' + repr(hits)
+assert '" *"' not in (root / 'SignalPanel.java').read_text(), 'orphan signal footnote marker'
+print('PASS: no scale or calibration captions on dashboard, monitor, diagnostics or comparison surfaces.')

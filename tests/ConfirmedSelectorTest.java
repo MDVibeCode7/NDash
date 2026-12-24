@@ -169,6 +169,9 @@ final class ConfirmedSelectorTest {
         require(probe.accept(targetPacket(8, 8, 8), 610) && target(probe, 610) == Readout.M8, "same gear can become fresh again");
         probe.accept(targetPacket(5, 1, 1), 611);
         require(target(probe, 611) == Readout.DRIVE, "Drive with target 1 remains D");
+        probe.accept(targetPacket(12, 3, 3), 612);
+        require(target(probe, 612) == Readout.UNAVAILABLE && Float.isNaN(probe.dashboardSelector(612, 3, true, false)),
+                "only the automatic reader may qualify a paddle target, even on matched firmware");
     }
 
     private static void previewRefusals() {

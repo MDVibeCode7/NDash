@@ -16,6 +16,7 @@ import one.ndash.PerformanceTelemetry.Unit;
 /** Readout and controls in the active NDash theme; the timer owns all measurement state. */
 final class AccelerationPanel extends LinearLayout {
     interface ChooseTarget { void choose(Target target); }
+    interface RunAction { void click(AccelerationPanel panel, RunHistory.Capture attempt); }
 
     private final int accent;
     private final int dim;
@@ -24,13 +25,20 @@ final class AccelerationPanel extends LinearLayout {
     private final View splitRow, eighthCell;
     private final Target[] choices = Target.values();
     private final Button[] targets = new Button[choices.length];
-    private final Button arm, history;
+    private final Button history;
+    private final DashStyle style;
+    private final LinearLayout controls;
+    private final RunAction action;
+    private Button arm;
+    private RunHistory.Capture shownAttempt;
     private final Progress progress;
 
     AccelerationPanel(Context context, DashStyle style, Unit speedUnit, boolean narrow,
-                      ChooseTarget choose, Runnable toggle, Runnable browseRuns) {
+                      ChooseTarget choose, RunAction action, Runnable browseRuns) {
         super(context);
         setOrientation(VERTICAL);
+        this.style = style;
+        this.action = action;
         accent = style.theme.accent;
         dim = style.theme.dim;
         this.speedUnit = speedUnit;
@@ -62,15 +70,22 @@ final class AccelerationPanel extends LinearLayout {
         style.below(readout, splits, narrow ? 8 : 6, -2);
         style.share(row, readout, 3, 0, -1);
 
-        LinearLayout controls = style.panel(narrow ? 10 : 13);
+        controls = style.panel(narrow ? 10 : 13);
         controls.setGravity(Gravity.CENTER_VERTICAL);
         controls.addView(style.label("TARGET", 15, dim));
-        int perRow = narrow ? 2 : 4;
+        // On compact screens put the three speed targets above the two distances.
+        int perRow = narrow ? 3 : choices.length;
+        boolean stackUnits = getResources().getConfiguration().screenWidthDp < 1200;
         for (int i = 0; i < choices.length; i += perRow) {
             LinearLayout buttons = style.row();
             for (int j = 0; j < perRow && i + j < choices.length; j++) {
                 Target choice = choices[i + j];
                 Button button = style.button(choice.label, v -> choose.choose(choice));
+                if (stackUnits && !choice.distance()) {
+                    // Keep km/h together rather than breaking the label at the slash.
+                    button.setText(choice.label.replace(' ', '\n'));
+                    button.setContentDescription(choice.label);
+                }
                 button.setPadding(style.dp(3), 0, style.dp(3), 0);
                 targets[i + j] = button;
                 style.share(buttons, button, 1, j == 0 ? 0 : 4, -2);
@@ -91,8 +106,8 @@ final class AccelerationPanel extends LinearLayout {
         style.below(previous, last, 4, -2);
         style.share(numbers, previous, 1, 8, -2);
         style.below(controls, numbers, 7, -2);
-        arm = style.button("Arm run", v -> toggle.run());
-        style.below(controls, arm, 8, -2);
+        showAction(null);
+        arm.setEnabled(false);
         style.share(row, controls, 2, 9, -1);
         style.below(this, row, 4, -2);
         TextView safety = style.title("Closed course only · Read-only timer", 16);
@@ -117,10 +132,21 @@ final class AccelerationPanel extends LinearLayout {
         return value;
     }
 
-    void present(AccelerationTimer timer, Target target, long previousMs, long now) {
+    // A press or queued click must keep its original intent. Only a new button can arm again.
+    private void showAction(RunHistory.Capture attempt) {
+        if (arm != null && shownAttempt == attempt) return;
+        if (arm != null) controls.removeView(arm);
+        shownAttempt = attempt;
+        arm = style.button(attempt == null ? "Arm run" : "Cancel run", v -> {
+            if (v == arm && v.isEnabled()) action.click(this, attempt);
+        });
+        style.below(controls, arm, 8, -2);
+    }
+
+    void present(AccelerationTimer timer, Target target, RunHistory.Capture attempt, long previousMs, long now) {
         boolean active = timer.active();
         float kmhReading = timer.speedAt(now);
-        Unit unit = target.distance() ? speedUnit : target == Target.MPH_60 ? Unit.MPH : Unit.KMH;
+        Unit unit = target.distance() ? speedUnit : target == Target.KMH_100 ? Unit.KMH : Unit.MPH;
         boolean available = !Float.isNaN(kmhReading);
         boolean complete = timer.phase() == AccelerationTimer.Phase.COMPLETE;
         text(speed, unit.displayWithUnit(kmhReading));
@@ -136,29 +162,37 @@ final class AccelerationPanel extends LinearLayout {
             splitText(eighth, "Eighth mile split", DashTime.seconds(timer.eighthMs()));
             splitText(finishSpeed, "Finish speed", unit.displayWithUnit(timer.finishSpeedKmh()));
         } else {
-            text(scaleLeft, "0 " + unit.label);
+            text(scaleLeft, unit.displayWithUnit((float) target.startKmh));
             text(scaleRight, unit.displayWithUnit((float) target.finishKmh));
-            progress.setFraction(complete ? 1 : available ? (float) (kmhReading / target.finishKmh) : 0);
+            double range = target.finishKmh - target.startKmh;
+            double fraction = available ? Math.max(0, kmhReading - target.startKmh) / range : 0;
+            progress.setFraction(timer.phase() == AccelerationTimer.Phase.ARMED ? 0 : complete ? 1 : (float) fraction);
         }
         for (int i = 0; i < choices.length; i++) {
             targets[i].setSelected(target == choices[i]);
             targets[i].setEnabled(!active);
         }
         history.setEnabled(!active);
-        text(arm, active ? "Cancel run" : "Arm run");
+        boolean restoreFocus = shownAttempt != attempt && arm.isFocused();
+        showAction(attempt);
         boolean ready = timer.canArm(now);
         arm.setEnabled(active || ready);
         arm.setSelected(!active && ready);
         arm.setTextColor(active || ready ? accent : dim);
         String message;
         switch (timer.phase()) {
-            case ARMED: message = "Armed · waiting for movement"; break;
-            case RUNNING: message = "Timing run"; break;
+            case ARMED:
+                if (timer.waitingForStop()) message = "Armed · waiting for a stop";
+                else if (timer.waitingForBelowStart()) message = "Armed · waiting for <60 mph";
+                else message = target.rolling() ? "Armed · waiting for 60 mph" : "Armed · waiting for movement";
+                break;
+            case RUNNING: message = target.rolling() ? "Timing 60–130 mph" : "Timing run"; break;
             case COMPLETE: message = "Complete · estimated time"; break;
             case ABORTED: message = timer.fault().message; break;
-            default: message = !available ? "Waiting for factory speed" : ready ? "Ready to arm" : "Stop fully to arm";
+            default: message = available ? "Ready to arm" : "Waiting for factory speed";
         }
         text(status, message);
+        if (restoreFocus && arm.isEnabled()) arm.requestFocus();
     }
 
     private static void text(TextView view, String value) {

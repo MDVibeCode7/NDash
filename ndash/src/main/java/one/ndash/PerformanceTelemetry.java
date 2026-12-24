@@ -148,6 +148,15 @@ final class PerformanceTelemetry {
             return false;
         }
 
+        // Keep the original poll untouched for selector identity, Park and HSCAN evidence.
+        Frame withCharge(float percent) {
+            if (Float.compare(get(Metric.BATTERY_CHARGE), percent) == 0) return this;
+            Frame copy = new Frame();
+            System.arraycopy(values, 0, copy.values, 0, values.length);
+            copy.set(Metric.BATTERY_CHARGE, percent);
+            return copy;
+        }
+
         Frame withReadingsFrom(Frame other) {
             if (other == UNAVAILABLE_FRAME) return this;
             if (this == UNAVAILABLE_FRAME) return other;

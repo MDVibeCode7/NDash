@@ -34,7 +34,7 @@ final class SignalPanel extends LinearLayout {
         setOrientation(VERTICAL);
         feed = style.label("Checking factory feeds…", 15, style.theme.dim);
         Button boost = style.button("Compare boost from a log  ›", v -> goToLogs.run());
-        Button gear = style.button("Advanced Logs V7  ›", v -> advancedLogs.run());
+        Button gear = style.button("Advanced Logs V9  ›", v -> advancedLogs.run());
         if (narrow) {
             style.below(this, feed, 0, -2);
             style.below(this, boost, 5, -2);
@@ -152,8 +152,7 @@ final class SignalPanel extends LinearLayout {
         style.below(group, style.rule(style.theme.border), 5, 1);
         for (Metric metric : channels) {
             LinearLayout row = style.row();
-            String name = metric.label + (metric == Metric.BOOST ? " *" : "");
-            style.share(row, style.label(name, 16, style.theme.text), 4, 0, -2);
+            style.share(row, style.label(metric.label, 16, style.theme.text), 4, 0, -2);
             TextView value = new FittedDigits(getContext(), 17, style.theme.text);
             style.share(row, value, 3, 6, -2);
             TextView health = style.label("Not seen", 15, style.theme.dim);
@@ -162,12 +161,11 @@ final class SignalPanel extends LinearLayout {
             style.below(group, row, 3, -2);
             readings.add(new Reading(row, value, health, units.get(metric), metric, fromEngine));
         }
-        if (fromEngine) style.below(group, style.label("* Boost scale unverified", 14, style.theme.dim), 3, -2);
         return group;
     }
 
     void show(long now, Frame hscan, SignalHealth polled, FactoryTelemetryFeed.Status carStatus,
-              FactoryNModeFeed engine, FeedHealth feeds) {
+              FactoryNModeFeed engine, FeedHealth feeds, BatteryCharge.Reading charge) {
         if (previousUpdate != Long.MIN_VALUE && now - previousUpdate < 200) return;
         previousUpdate = now;
         Frame motor = engine.readings(now);
@@ -177,6 +175,11 @@ final class SignalPanel extends LinearLayout {
         for (FeedRow row : feedRows) row.render(feeds.snapshot(row.source, now));
         for (Reading row : readings) {
             Metric metric = row.metric;
+            if (metric == Metric.BATTERY_CHARGE) {
+                if (charge == null) row.render(SignalHealth.State.MISSING, -1, Float.NaN);
+                else row.render(SignalHealth.State.LIVE, now - charge.at, charge.percent);
+                continue;
+            }
             TemperatureSamples.Reading temp = temperatures.forMetric(metric);
             if (temp != null) {
                 row.render(temp.state(now), now - temp.seenAt, temp.display(now));
@@ -217,7 +220,7 @@ final class SignalPanel extends LinearLayout {
         void render(SignalHealth.State state, long age, float sample) {
             if (state != previous) { row.setContentDescription(metric.label + " · " + state.label); previous = state; }
             text(value, state == SignalHealth.State.LIVE || state == SignalHealth.State.HELD ? unit.displayWithUnit(sample) : "—");
-            text(health, state.label + (state == SignalHealth.State.UNSEEN ? "" : " · " + (age < 10_000 ? DashTime.seconds(age) : DashTime.elapsed(age))));
+            text(health, state.label + (state == SignalHealth.State.UNSEEN || age < 0 ? "" : " · " + (age < 10_000 ? DashTime.seconds(age) : DashTime.elapsed(age))));
         }
     }
 }

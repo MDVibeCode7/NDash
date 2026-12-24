@@ -28,20 +28,22 @@ final class VolunteerHealth {
     private boolean comparable;
     private int otherGear, pairs, changed;
     private long lastGear = -1, maxGearInterval = -1;
-    private static final int TRACE_LIMIT = 128;
+    static final int TRACE_LIMIT = 128;
     private final StringBuilder changes = new StringBuilder();
 
-    void gear(long elapsed, byte[] packet) {
+    // Return the already-computed difference mask, or -1 when there is no adjacent pair.
+    long gear(long elapsed, byte[] packet) {
         if (packet == null || packet.length != previous.length) {
             otherGear++;
             comparable = false;
-            return;
+            return -1;
         }
         if (lastGear >= 0) maxGearInterval = Math.max(maxGearInterval, elapsed - lastGear);
         lastGear = elapsed;
+        long mask = -1;
         if (comparable) {
             pairs++;
-            long mask = 0;
+            mask = 0;
             for (int i = 0; i < previous.length; i++) {
                 if (packet[i] != previous[i]) mask |= 1L << i;
             }
@@ -52,6 +54,7 @@ final class VolunteerHealth {
         }
         System.arraycopy(packet, 0, previous, 0, previous.length);
         comparable = true;
+        return mask;
     }
 
     void clearComparison() {

@@ -35,6 +35,10 @@ final class FactoryTelemetryFeed {
     private static final Executor WORKER = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
             new SynchronousQueue<Runnable>());
 
+    // A slow display-only System call must never delay speed, Park or the Drag timer.
+    private static final Executor LAMP_WORKER = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
+            new SynchronousQueue<Runnable>());
+
     enum Status {
         CHECKING("CHECKING FACTORY DATA"),
         LIVE("FACTORY DATA"),
@@ -61,16 +65,20 @@ final class FactoryTelemetryFeed {
     private final Context context;
     private final Handler main;
     private final Listener listener;
-    private final Dashboard dashboard;
+    private final Runnable parkingBrakeChanged;
+    private final Dashboard dashboard, manualEditing;
     private Poll poll;
     private SelectorBatteryDetails latestDetails;
     private final ArrayList<SelectorBatteryDetails> recentSelectors = new ArrayList<>(SELECTOR_HISTORY_LIMIT);
 
-    FactoryTelemetryFeed(Context context, Handler main, Listener listener, Dashboard dashboard) {
+    FactoryTelemetryFeed(Context context, Handler main, Listener listener, Runnable parkingBrakeChanged,
+                         Dashboard dashboard, Dashboard manualEditing) {
         this.dashboard = dashboard;
+        this.manualEditing = manualEditing;
         this.context = context.getApplicationContext();
         this.main = main;
         this.listener = listener;
+        this.parkingBrakeChanged = parkingBrakeChanged;
     }
 
     void start() {
@@ -82,6 +90,18 @@ final class FactoryTelemetryFeed {
 
     boolean isRunning() {
         return poll != null;
+    }
+
+    boolean parkingBrakeApplied(long now) {
+        return poll != null && dashboard.active() && poll.lamp.visible(now);
+    }
+
+    long parkingBrakeDeadline() {
+        return poll == null ? -1 : poll.lamp.deadline();
+    }
+
+    void clearParkingBrake() {
+        if (poll != null) poll.lamp.clear();
     }
 
     SelectorBatteryDetails selectorBatteryDetails(long now) {
@@ -112,6 +132,8 @@ final class FactoryTelemetryFeed {
     void stop() {
         latestDetails = null;
         if (poll == null) return;
+        poll.lamp.clear();
+        poll.lamp.setListener(null); // A stuck optional getter must not retain the activity.
         main.removeCallbacks(poll.request);
         main.removeCallbacks(poll.timeout);
         poll = null;
@@ -120,7 +142,14 @@ final class FactoryTelemetryFeed {
     private final class Poll {
         private Reader reader;
         private final LivePollPace pace = new LivePollPace();
+        private final ParkingBrakeLamp lamp = new ParkingBrakeLamp(LAMP_WORKER, main::post);
         private long requestedAt, deliveredAt;
+
+        Poll() {
+            lamp.setListener(() -> {
+                if (poll == this) parkingBrakeChanged.run();
+            });
+        }
 
         final Runnable timeout = new Runnable() {
             @Override public void run() { report(Status.TIMED_OUT, null, -1); }
@@ -136,11 +165,12 @@ final class FactoryTelemetryFeed {
                     main.postDelayed(this, remaining);
                     return;
                 }
+                final boolean readHandbrake = manualEditing.active();
                 requestedAt = now;
                 main.postDelayed(timeout, TIMEOUT_MS);
                 try {
                     WORKER.execute(new Runnable() {
-                        @Override public void run() { read(); }
+                        @Override public void run() { read(readHandbrake); }
                     });
                 } catch (RejectedExecutionException busy) {
                     report(Status.BUSY, null, -1);
@@ -148,13 +178,13 @@ final class FactoryTelemetryFeed {
             }
         };
 
-        private void read() {
+        private void read(boolean readHandbrake) {
             long started = SystemClock.elapsedRealtime();
             Status status;
             Observation readings = null;
             try {
                 if (reader == null) reader = Reader.open(context);
-                readings = reader.read();
+                readings = reader.read(readHandbrake);
                 status = readings.frame.hasReadings() ? Status.LIVE : Status.WAITING;
             } catch (Unavailable failure) {
                 status = failure.status;
@@ -177,6 +207,9 @@ final class FactoryTelemetryFeed {
                 boolean active = dashboard.active();
                 deliveredAt = SystemClock.elapsedRealtime();
                 main.postDelayed(request, pace.nextDelay(active, speed, workMs, deliveredAt - requestedAt));
+                if (active && status == Status.LIVE && DctSelectorPreview.freshAt(readings.speedObservedAt, deliveredAt)) {
+                    lamp.observe(readings.speedObservedAt, readings.details.handbrake, reader.park.api, reader.park.service);
+                } else lamp.clear();
             } else {
                 stop();
             }
@@ -192,17 +225,19 @@ final class FactoryTelemetryFeed {
     static final class SelectorBatteryDetails {
         final long observedAt;
         final Frame frame;
-        final FactoryGetter.Sample selector, park, battery;
+        final FactoryGetter.Sample selector, park, battery, handbrake;
         final FactoryGetter.Status pedal, brake, steering;
 
         SelectorBatteryDetails(long observedAt, Frame frame, FactoryGetter.Sample selector, FactoryGetter.Sample park,
                                FactoryGetter.Sample battery) {
-            this(observedAt,frame,selector,park,battery,FactoryGetter.Status.NOT_SEEN,
+            this(observedAt,frame,selector,park,battery,FactoryGetter.Sample.only(FactoryGetter.Status.NOT_SEEN),
+                    FactoryGetter.Status.NOT_SEEN,
                     FactoryGetter.Status.NOT_SEEN,FactoryGetter.Status.NOT_SEEN);
         }
         SelectorBatteryDetails(long observedAt, Frame frame, FactoryGetter.Sample selector, FactoryGetter.Sample park,
-                               FactoryGetter.Sample battery, FactoryGetter.Status pedal, FactoryGetter.Status brake,
-                               FactoryGetter.Status steering) {
+                               FactoryGetter.Sample battery, FactoryGetter.Sample handbrake, FactoryGetter.Status pedal,
+                               FactoryGetter.Status brake, FactoryGetter.Status steering) {
+            this.handbrake = handbrake;
             this.pedal = pedal;
             this.brake = brake;
             this.steering = steering;
@@ -220,7 +255,7 @@ final class FactoryTelemetryFeed {
             return "Selector: " + describe(selector, Float.isNaN(position) ? "not confirmed" : null)
                     + "\nPark confirmation: " + describe(park, null)
                     + "\nShown position: " + PerformanceTelemetry.Unit.SELECTOR.display(position)
-                    + "\n\n12V charge: " + describe(battery, chargeNote);
+                    + "\n\nHSCAN 12V charge: " + describe(battery, chargeNote);
         }
 
         String selectorLine() {
@@ -257,24 +292,33 @@ final class FactoryTelemetryFeed {
         }
     }
 
-    /** An independent, optional read-only Park indication. No OEM modification or elevated caller. */
+    /** Read-only System getters. The lever does not indicate transmission Park. */
     private static final class ParkReader {
         private static final String SERVICE_NAME = "com.hkmc.micom.system";
         private static final String INTERFACE_NAME = "com.hkmc.micom.ISystemService";
         private final Object service;
         private final FactoryGetter getter;
+        private final Class<?> api;
+        private FactoryGetter handbrake;
 
         private ParkReader(Object service, Class<?> api) {
-            this(service, FactoryGetter.bind(api, "getGearPStatus", true));
+            this.service = service;
+            this.api = api;
+            getter = FactoryGetter.bind(api, "getGearPStatus", true);
         }
 
-        private ParkReader(Object service, FactoryGetter getter) {
-            this.service = service;
-            this.getter = getter;
+        private ParkReader(FactoryGetter.Status status) {
+            service = api = null;
+            handbrake = getter = FactoryGetter.unavailable(status);
         }
 
         static ParkReader unavailable(FactoryGetter.Status status) {
-            return new ParkReader(null, FactoryGetter.unavailable(status));
+            return new ParkReader(status);
+        }
+
+        FactoryGetter.Sample readHandbrake(long now) {
+            if (handbrake == null) handbrake = FactoryGetter.bindHandbrake(api);
+            return handbrake.read(service, now);
         }
 
         static ParkReader open(ClassLoader loader, Method checkService) {
@@ -347,16 +391,14 @@ final class FactoryTelemetryFeed {
                 throw new Unavailable(Status.DENIED);
             } catch (InvocationTargetException failure) {
                 throw new Unavailable(callStatus(failure));
-            } catch (RemoteException failure) {
-                throw new Unavailable(Status.NO_SERVICE);
             } catch (ClassNotFoundException | NoSuchMethodException | IllegalAccessException | LinkageError failure) {
                 throw new Unavailable(Status.INCOMPATIBLE);
-            } catch (RuntimeException failure) {
+            } catch (RemoteException | RuntimeException failure) {
                 throw new Unavailable(Status.READ_FAILED);
             }
         }
 
-        Observation read() throws Unavailable {
+        Observation read(boolean readHandbrake) throws Unavailable {
             float speed = readKmh();
             // Local observation time, not a sensor timestamp. Do not count time
             // spent on the optional getters or on delivering the reading to the UI.
@@ -377,14 +419,18 @@ final class FactoryTelemetryFeed {
             FactoryGetter.Sample verifiedPark = PerformanceTelemetry.canConfirmPark(speed, FactoryChannel.SELECTOR.displayValue(selector.raw))
                     ? park.read(observedAt) : SKIPPED;
             Frame frame = PerformanceTelemetry.factoryReadings(speed, data, verifiedPark.raw);
+            // The speed timestamp bounds the entire round including the optional lever read.
+            // Never put the lever in the selector, foot brake, recorded frame or Park result.
+            FactoryGetter.Sample handbrake = readHandbrake && speed == 0f && selector.raw == 0 && verifiedPark.raw != 1
+                    ? park.readHandbrake(observedAt) : SKIPPED;
             SelectorBatteryDetails details = new SelectorBatteryDetails(observedAt, frame, selector, verifiedPark, battery,
-                    pedal, brake, steering);
+                    handbrake, pedal, brake, steering);
             return new Observation(frame, observedAt, details);
         }
 
         private float readKmh() throws Unavailable {
             try {
-                if (!binder.isBinderAlive()) throw new Unavailable(Status.NO_SERVICE);
+                if (!binder.isBinderAlive()) throw new Unavailable(Status.READ_FAILED);
                 return (Float) getCarSpeed.invoke(service, (byte) 0);
             } catch (SecurityException denied) {
                 throw new Unavailable(Status.DENIED);
@@ -398,10 +444,7 @@ final class FactoryTelemetryFeed {
         }
 
         private static Status callStatus(InvocationTargetException failure) {
-            Throwable cause = failure.getCause();
-            if (cause instanceof SecurityException) return Status.DENIED;
-            if (cause instanceof RemoteException) return Status.NO_SERVICE;
-            return Status.READ_FAILED;
+            return failure.getCause() instanceof SecurityException ? Status.DENIED : Status.READ_FAILED;
         }
     }
 
