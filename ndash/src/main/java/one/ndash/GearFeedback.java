@@ -9,7 +9,7 @@ import one.ndash.PerformanceTelemetry.Metric;
 /** A bounded, local, opt-in drive report. No I/O, wall clock, or raw frame storage. */
 final class GearFeedback {
     static final String HEADER = "NDash gear feedback v1\n";
-    static final String APP_VERSION = "0.4.11";
+    static final String APP_VERSION = "0.4.12";
     static final int DURATION_MINUTES = 20;
     static final long DURATION_MS = 60_000L * DURATION_MINUTES;
     private static final float TEST_STOPPED_KMH = 0.5f;

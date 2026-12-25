@@ -17,7 +17,7 @@ public final class AdvancedV8Test {
         int trailer = current.indexOf("\n# Passive comparison:");
         check(trailer > 0 && AdvancedLog.isV9(current) && GearReportStore.complete(current), "V9 trailer");
         return current.substring(0, trailer + 1).replace("Log v9", "Log v8")
-                .replace("app_version=0.4.11\n", "app_version=0.4.7\n") + "# end advanced v8\n";
+                .replace("app_version=0.4.12\n", "app_version=0.4.7\n") + "# end advanced v8\n";
     }
     // Strip only the V8 trailer for older format controls. Signed predecessor bytes are tested separately.
     static String v7(String current) {

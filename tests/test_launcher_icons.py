@@ -12,7 +12,7 @@ DENSITIES = {120: 36, 160: 48, 240: 72, 320: 96, 480: 144, 640: 192}
 
 def verify(aapt, path):
     badging = subprocess.check_output([aapt, "dump", "badging", path], text=True)
-    assert "package: name='one.ndash' versionCode='48' versionName='0.4.11'" in badging
+    assert "package: name='one.ndash' versionCode='49' versionName='0.4.12'" in badging
     assert "application-label:'NDash'" in badging
     assert "sdkVersion:'19'" in badging and "targetSdkVersion:'19'" in badging
     icons = {int(density): member for density, member in re.findall(r"^application-icon-(\d+):'([^']+)'$", badging, re.M)}

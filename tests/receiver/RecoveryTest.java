@@ -1587,7 +1587,8 @@ public class RecoveryTest {
                     {"wp_daudioplus_cn7npe_us", "other"}}) {
                 android.os.Build.PRODUCT = other[0]; android.os.Build.VERSION.INCREMENTAL = other[1];
                 begin(); feed.setManualGearEnabled(true); manualPacket(2); manualPacket(2);
-                require(!feed.manualGearEnabled() && feed.manualGear(ms) == null, "unsupported manual layout");
+                require(feed.manualGearEnabled(), "6MT opt-in must not depend on firmware identity");
+                require("—".equals(feed.manualGear(ms)), "tests on other firmware must never interpret byte 4 as a live gear");
             }
         } finally {
             feed.setManualGearEnabled(false); feed.stop(); Handler.drain();
@@ -1596,8 +1597,99 @@ public class RecoveryTest {
         System.out.println("PASS: 6MT N Mode beta 1–6, no RPM, opt-in, expiry, conflicts, listener order, DCT isolation");
     }
 
+    private static void estimatePoll(float speed, int rpm, float range, float park) {
+        ms += 240;
+        int word = rpm * 4;
+        current.onPowerTorqueTurboBoostReceived(new byte[]{0,(byte)(word >>> 8),(byte)word,0,0,0,0,0});
+        feed.manualGearPoll(ms, ms, speed, range, park);
+    }
+
+    private static void estimateRun(float kmh, float rpmPerKmh, float range, String expected) {
+        for (int i = 0; i < 4; i++) {
+            float speed = kmh + i;
+            estimatePoll(speed, Math.round(speed * rpmPerKmh), range, Float.NaN);
+            require((i == 3 ? expected : "—").equals(feed.manualGear(ms)), "paired gear estimate " + expected + " at " + i);
+        }
+    }
+
+    private static String estimateReport(boolean enabled) {
+        begin(); feed.setManualGearEnabled(enabled);
+        AdvancedLog log = reports.startAdvanced(OctaneEvidence.Phase.UNMARKED,
+                OctaneEvidence.CalibrationNote.UNKNOWN, "unlisted", "same-inputs", ms, "one.ndash", 49);
+        require(log != null, "reports still require their own explicit start");
+        for (int i = 0; i < 5; i++) {
+            float speed = 40 + i;
+            estimatePoll(speed, Math.round(43.7f * speed), Float.NaN, Float.NaN);
+            log.poll(ms, PerformanceTelemetry.Frame.fromValues(
+                    new PerformanceTelemetry.Metric[]{PerformanceTelemetry.Metric.SPEED}, new float[]{speed}),
+                    ms, Float.NaN, Float.NaN);
+        }
+        require(enabled ? "3?".equals(feed.manualGear(ms)) : feed.manualGear(ms) == null,
+                "different live outputs in report comparison controls");
+        reports.stop(ms + 1, GearFeedback.End.USER);
+        String text = reports.text();
+        require(GearReportStore.complete(text) && text.contains("\napp_build=49\n"), "complete V9 output");
+        reports.discard();
+        return text;
+    }
+
+    private static void manualGearEstimate() {
+        String product = android.os.Build.PRODUCT, build = android.os.Build.VERSION.INCREMENTAL;
+        try {
+            android.os.Build.PRODUCT = "another_gen5w";
+            android.os.Build.VERSION.INCREMENTAL = "not-a-reference-build";
+            float[] bands = {104, 65, 43.7f, 32.9f, 26.5f, 22};
+            for (int i = 0; i < bands.length; i++) {
+                begin(); feed.setManualGearEnabled(true);
+                require(calls == 1 && !reports.active(), "estimate uses the original listener, no recording");
+                estimateRun(25 + i * 9, bands[i], i % 2 == 0 ? 0 : Float.NaN, (i + 1) + "?");
+                require(((i + 1) + "?").equals(feed.manualGear(ms + 499)) && "—".equals(feed.manualGear(ms + 500)), "expiry uses original receipts");
+                require(feed.displaySelector(ms, Float.NaN, false, new Receipt()) == Readout.UNAVAILABLE
+                        && feed.dctPreview(ms, Float.NaN, new Receipt()) == Sample.OFF, "estimate is never a factory selector or DCT target");
+            }
+            begin(); feed.setManualGearEnabled(true);
+            estimateRun(28, 65, Float.NaN, "2?");
+            current.onPowerTorqueTurboBoostReceived(new byte[0]);
+            ms++; current.onPowerTorqueTurboBoostReceived(null);
+            require("—".equals(feed.manualGear(ms)), "newer invalid RPM blanks estimate before another speed poll");
+            estimateRun(28, 65, Float.NaN, "2?");
+            feed.manualGearPoll(ms, ms, 31, 7, Float.NaN);
+            estimatePoll(32, 2080, Float.NaN, Float.NaN);
+            require("—".equals(feed.manualGear(ms)), "opposing range breaks the run before another draw");
+            estimatePoll(32, 2080, Float.NaN, 1);
+            estimateRun(28, 120.9f, Float.NaN, "—");
+            for (int i = 0; i < 9; i++) estimatePoll(30, 1950, Float.NaN, Float.NaN);
+            require("—".equals(feed.manualGear(ms)), "constant RPM/speed coincidence cannot qualify the first digit");
+            feed.manualGearPoll(ms, ms, 0, 0, Float.NaN);
+            estimateRun(30, 65, 0, "2?");
+            estimatePoll(33, 1442, 0, Float.NaN);
+            require("—".equals(feed.manualGear(ms)), "new ratio blanks during a shift");
+            feed.manualGearPoll(ms, ms, 0, 0, Float.NaN);
+            estimateRun(38, 43.7f, 0, "3?");
+            feed.suspendRecovery(); require(feed.manualGear(ms) == null, "pause retires estimate immediately");
+            begin(); require("—".equals(feed.manualGear(ms)), "no previous estimate across reopen");
+            feed.setManualGearEnabled(false);
+            require(feed.manualGear(ms) == null && !reports.active(), "estimate stays optional and display-only");
+
+            begin();
+            feed.updateDctPreview(ms, ms, Float.NaN); // A fresh stopped round confirmed independent Park.
+            feed.updateDctPreview(++ms, -1, Float.NaN); // A later round no longer reports one.
+            feed.setManualGearEnabled(true);
+            for (int i = 0; i < 5; i++) estimatePoll(30 + i, (30 + i) * 65, Float.NaN, Float.NaN);
+            String afterPark = feed.manualGear(ms);
+            require(afterPark == null || "—".equals(afterPark),
+                    "confirmed factory Park must veto the estimate even after the Park poll expires");
+            require(estimateReport(false).equals(estimateReport(true)), "estimate never changes captured V9 bytes for the same inputs");
+        } finally {
+            feed.setManualGearEnabled(false); feed.stop(); Handler.drain();
+            android.os.Build.PRODUCT = product; android.os.Build.VERSION.INCREMENTAL = build;
+        }
+        System.out.println("PASS: 6MT estimate on unlisted firmware; all six coupled bands, real RPM receipts, expiry and inhibition");
+    }
+
     public static void main(String[] args) throws Exception {
         manualGearPreview();
+        manualGearEstimate();
         expiredDriveReturns();
         invertedSelectorClocks();
         opposedMainFallback();

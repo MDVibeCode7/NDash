@@ -15,6 +15,7 @@ final class SelectorReadout extends LinearLayout {
     private final DashboardPalette theme;
     private ConfirmedDctSelector.Readout shown;
     private String shownManual;
+    private boolean shownEstimate;
     private DctSelectorPreview.Sample preview = DctSelectorPreview.Sample.OFF, shownPreview;
 
     SelectorReadout(Context context, DashStyle style, boolean street, int digits, Runnable graph) {
@@ -34,7 +35,7 @@ final class SelectorReadout extends LinearLayout {
         caption = style.label(ordinaryCaption, street ? 14 : 13, style.theme.dim);
         if (street) caption.setGravity(Gravity.CENTER);
         style.below(this, caption, street ? 0 : 2, -2);
-        show(ConfirmedDctSelector.Readout.UNAVAILABLE, null);
+        show(ConfirmedDctSelector.Readout.UNAVAILABLE, null, false);
     }
 
     boolean valueVisible() { return fullyVisible(value, clip); }
@@ -75,17 +76,19 @@ final class SelectorReadout extends LinearLayout {
 
     void preview(DctSelectorPreview.Sample sample) { preview = sample; }
 
-    void show(ConfirmedDctSelector.Readout reading, String manualGear) {
+    void show(ConfirmedDctSelector.Readout reading, String manualGear, boolean manualEstimated) {
         if (manualGear != null && reading == ConfirmedDctSelector.Readout.UNAVAILABLE
                 && preview == DctSelectorPreview.Sample.OFF) {
-            if (manualGear.equals(shownManual)) return;
+            if (manualGear.equals(shownManual) && shownEstimate == manualEstimated) return;
             shownManual = manualGear;
+            shownEstimate = manualEstimated;
             shown = null;
             boolean missing = PerformanceTelemetry.UNAVAILABLE.equals(manualGear);
             value.setText(manualGear);
             value.setTextColor(theme.selectorInk(!missing));
-            caption.setText("6MT beta");
-            setContentDescription(missing ? "6MT beta unavailable." : "6MT beta, possible gear " + manualGear.charAt(0) + ".");
+            String qualifier = manualEstimated ? "6MT estimate" : "6MT beta";
+            caption.setText(qualifier);
+            setContentDescription(missing ? qualifier + " unavailable." : qualifier + ", possible gear " + manualGear.charAt(0) + ".");
             setClickable(false); // There is no gear history for an experimental display.
             return;
         }

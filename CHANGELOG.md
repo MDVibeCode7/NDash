@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.12 · Android build 49
+
+- **Settings → RPM & Shift → 6MT gear (beta)** no longer needs a firmware match to opt in. Enable it only while safely parked on a clutch-pedal car with a fresh stopped speed reading.
+- Street and Track keep the existing tentative **6MT beta** on the known N Mode layouts. On other firmware, a stock Elantra N 6MT on 245/35R19 tires can show a separately labeled **6MT estimate** such as `3?`. It requires fresh speed and RPM that agree with a forward gear. `—` is unavailable, not neutral. This is not a gear sensor or confirmation that the clutch is engaged.
+- The beta is off by default. It adds no vehicle reads or writes, does not start or populate logs, and does not change ordinary selector, DCT or parked-action checks.
+
 ## 0.4.11 · Android build 48
 
 Upgrading from the previous public version, 0.4.6? This update also includes My Dash 2.0, Advanced Logs V9, DCT paddle targets and the opt-in 6MT gear trial described in the field builds below.

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MDVibeCode7/NDash/releases/download/v0.4.11/one.ndash-0.4.11-nemesis-usb.zip">Download 0.4.11 for USB</a></strong><br>
+  <strong><a href="https://github.com/MDVibeCode7/NDash/releases/download/v0.4.12/one.ndash-0.4.12-nemesis-usb.zip">Download 0.4.12 for USB</a></strong><br>
   <a href="#install-with-nemesis">Install guide</a> ·
   <a href="COMPATIBILITY.md">Compatibility</a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -24,7 +24,11 @@
 
 > **Updating?** Export your drives, runs, reports and layouts first. NEMESIS Manager may delete app data. The [optional settings helper](#optional-settings-backup) only restores preferences it saved before the update.
 
-## What’s new in 0.4.11 · Build 48
+## What’s new in 0.4.12 · Build 49
+
+**6MT gear (beta)** is no longer hidden by firmware. While safely parked on a clutch-pedal car, open **Settings → RPM & Shift → 6MT gear (beta) → Enable 6MT**. Street and Track keep the original tentative N Mode reading on known layouts. On other firmware, **6MT estimate** can show a possible gear such as **3?** using fresh speed and RPM on a stock Elantra N 6MT with 245/35R19 tires. A dash means no estimate, not neutral. The option is off by default, does not start a log, and does not require a firmware update. See [6MT compatibility](COMPATIBILITY.md#clutch-pedal-six-speed-6mt) and [the full changelog](CHANGELOG.md).
+
+### From 0.4.11
 
 **12V charge:** If the usual battery reading is missing, NDash checks two alternative readings from the body control module. See the estimate and its source in **Settings → Diagnostics → Signal check → Selector & 12V details**. A dash means there’s no usable reading. This is the car’s estimate of charge, not voltage or a battery health test. Availability depends on the radio. No extra app is required.
 
@@ -42,8 +46,6 @@ Street, Track, Drag and My Dash omit calibration captions. The Octane monitor, s
 
 On compatible DCTs, Street, Track and the My Dash DCT tile can show **D1–D8** when you use the paddles in Drive. NDash keeps the **D** even when the cluster shows just a number. When the factory reports ordinary Drive again, the display returns to **D** automatically. **M1–M8** still indicates manual mode. Both sets of numbers are factory targets, not measured engagement.
 
-On a [supported six-speed manual](COMPATIBILITY.md#clutch-pedal-six-speed-6mt), safely park and choose **Settings → RPM & Shift → 6MT gear (beta)**. Confirm that you have a clutch pedal. Street and Track can then show a tentative N Mode reading, such as **3?**, in the gear tile. The beta is off by default and does not start a log. Use the same setting to switch it off.
-
 See [parked checks](TESTER-NOTES.md) and the [full changelog](CHANGELOG.md) for changes since 0.4.6.
 
 ### Earlier improvements in 0.4.6
@@ -58,24 +60,24 @@ If you’re upgrading from 0.4.1, you can now preview **18 gauge styles**. Recen
 
 1. Park safely. Check [compatibility](COMPATIBILITY.md) and confirm your Standard Gen5W head unit already runs **NEMESIS 1.17 or newer**.
 2. If upgrading, export important logs, runs, reports and layouts first; NEMESIS Manager can remove the previous APK and its data. If you installed the old **NDash Factory Strip Trial**, uninstall **that helper** from NEMESIS Manager first. If it reports recovery pending, don't force removal.
-3. Download the [NDash 0.4.11 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.11/one.ndash-0.4.11-nemesis-usb.zip). Extract the **outer ZIP** to the root of a clean USB drive. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
+3. Download the [NDash 0.4.12 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.12/one.ndash-0.4.12-nemesis-usb.zip). Extract the **outer ZIP** to the root of a clean USB drive. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
 4. Insert the USB and confirm the NDash install in NEMESIS Manager. Launch **NDash** from Android Apps or My Packages. Remove it through My Packages if you no longer need it.
 
-[Signed release files](https://github.com/MDVibeCode7/NDash/releases/tag/v0.4.11) · [Checksums](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.11/NDash-0.4.11.sha256) · [All releases](https://github.com/MDVibeCode7/NDash/releases)
+[Signed release files](https://github.com/MDVibeCode7/NDash/releases/tag/v0.4.12) · [Checksums](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.12/NDash-0.4.12.sha256) · [All releases](https://github.com/MDVibeCode7/NDash/releases)
 
 <details>
 <summary>Which file do I need? USB installer, Store package and APK</summary>
 
 Use the USB installer for NEMESIS Manager. Do not mix installers on one stick. Local unsigned builds are for verification only.
 
-| 0.4.11 file | Use |
+| 0.4.12 file | Use |
 | --- | --- |
-| `one.ndash-0.4.11-nemesis-usb.zip` | Manual installation through NEMESIS using a USB drive. |
-| `one.ndash-0.4.11-nemesis-package.zip` | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
-| `NDash-0.4.11.apk` | For an existing supported APK installation path. Not needed if you used the USB installer. |
-| `NDash-0.4.11.sha256` | Verify the downloads before installing. |
+| `one.ndash-0.4.12-nemesis-usb.zip` | Manual installation through NEMESIS using a USB drive. |
+| `one.ndash-0.4.12-nemesis-package.zip` | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
+| `NDash-0.4.12.apk` | For an existing supported APK installation path. Not needed if you used the USB installer. |
+| `NDash-0.4.12.sha256` | Verify the downloads before installing. |
 
-Android build **48** uses the regular app identity. An in-place APK update requires the existing NDash release certificate. NEMESIS 1.17 or newer is required for [descriptor 1.2](https://github.com/xwtk/hmg_nemesis/wiki/Packages#2-nemesisdata--nemesis). Manager may not offer an update if your private build is also named 0.4.11. Stop if an update is refused. Do not force it.
+Android build **49** uses the regular app identity. An in-place APK update requires the existing NDash release certificate. NEMESIS 1.17 or newer is required for [descriptor 1.2](https://github.com/xwtk/hmg_nemesis/wiki/Packages#2-nemesisdata--nemesis). Manager may not offer an update if your private build is also named 0.4.12. Stop if an update is refused. Do not force it.
 
 </details>
 

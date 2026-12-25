@@ -101,12 +101,12 @@ final class TrackDashboard extends LinearLayout {
     void previewSelector(DctSelectorPreview.Sample preview) { selector.preview(preview); }
 
     void show(Frame frame, float peakSpeed, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
-              ConfirmedDctSelector.Readout gear, String manualGear) {
+              ConfirmedDctSelector.Readout gear, String manualGear, boolean manualEstimated) {
         tach.shiftLamp.show(shift);
         shiftAccent.show(shift);
         tach.show(frame.get(Metric.RPM));
         speed.show(frame.get(Metric.SPEED), false);
-        selector.show(gear, manualGear);
+        selector.show(gear, manualGear, manualEstimated);
         boost.show(frame.get(Metric.BOOST), false);
         peak.show(peakSpeed, false);
         oil.show(temperatures.oil.display(now), temperatures.oil.state(now) == State.HELD);

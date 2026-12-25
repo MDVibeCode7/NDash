@@ -172,7 +172,7 @@ final class OctaneEvidenceTest {
         run.acceptOctaneInventory(token, "HSCAN=getFuelLevel\n", start + 1200);
         run.stop(start + 1230, GearFeedback.End.BACKGROUND);
         String report = run.text();
-        require(report.startsWith("NDash Octane Test v1\napp_version=0.4.11\n"), "distinct report schema and version");
+        require(report.startsWith("NDash Octane Test v1\napp_version=0.4.12\n"), "distinct report schema and version");
         require(report.contains("\nrefuel_context=after_refuel\ntester_drive_mode=unknown\ntester_calibration=unknown\necu_learning_status=unavailable\n"),
                 "a selected context supplies no mode, calibration, or ECU reading");
         require(report.contains("\nstop=background\nrows=3\napi_inventory=names_only\nHSCAN=getFuelLevel\n"),

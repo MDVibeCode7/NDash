@@ -17,15 +17,14 @@ def method(text, signature):
 
 options = method(app, '    private void showPerformanceSettings(')
 assert '6MT gear (beta)' in options and 'changeManualGear()' in options, 'missing RPM & Shift opt-in'
-assert 'engine.setManualGearEnabled(preferences.getBoolean(MANUAL_GEAR, false));' in app
-assert 'FactoryNModeFeed.manualGearSupported()' in options
+assert 'engine.setManualGearEnabled(preferences.getBoolean(manualGearPreferenceKey(), false));' in app
 present = method(app, '    private void present()')
 assert 'engine.manualGear(now)' in present
 assert 'token.display(now, selector, preview,' in present
 for view, kind in [('live', 'Live'), ('track', 'Track')]:
     line = next(line for line in present.splitlines() if view + '.show(values,' in line)
-    assert line.endswith('selector, manualGear);')
-    assert 'selector.show(gear, manualGear);' in (src / (kind + 'Dashboard.java')).read_text()
+    assert line.endswith('selector, manualGear, manualEstimated);')
+    assert 'selector.show(gear, manualGear, manualEstimated);' in (src / (kind + 'Dashboard.java')).read_text()
 assert 'engine.manualGearPoll(' in method(app, '    private void onFactoryReading(')
 
 # Window, views, preferences and the supplied speed samples are stand-ins. The signal comes
@@ -42,7 +41,7 @@ import static one.ndash.DctSelectorPreview.Sample;
 class ManualUi {
     final FactoryNModeFeed engine = feed;
     enum SettingsGroup { SHIFT, GENERAL }
-    enum Page { SETTINGS, DASH }
+    enum Page { SETTINGS, DASH, RPM_REDLINE, SHIFT_LIGHT }
     SettingsGroup settingsGroup = SettingsGroup.SHIFT;
     Page page = Page.SETTINGS;
     static final class FactoryTelemetryFeed { enum Status { LIVE, WAITING } }
@@ -55,20 +54,48 @@ class ManualUi {
         factorySpeedAt = gearSpeedAt = ms;
     }
     void toast(String text) {} void render() {}
-    static final String MANUAL_GEAR = "beta";
+    static final class LinearLayout { Button manualGear; }
+    interface Click { void click(Button view); }
+    static final class Button {
+        final String text;
+        final Click click;
+        Button(String text, Click click) { this.text = text; this.click = click; }
+        void press() { click.click(this); }
+    }
+    final ManualUi style = this;
+    int redlineRpm;
+    static final String OCTANE_LOG = "Octane Learning monitor";
+    Button settingsButton(String text, Click click) { return new Button(text, click); }
+    Button layoutChoice(String text, String note, Runnable select) { return settingsButton(text, v -> select.run()); }
+    void below(LinearLayout body, Button button, int margin, int height) {
+        if (!button.text.startsWith("6MT gear (beta)")) return;
+        require(body.manualGear == null, "one 6MT gear row");
+        body.manualGear = button;
+    }
+    void showAssignedSettingsNote(LinearLayout body) {}
+    void section(LinearLayout body, String title, String text) {}
+    void coldOilSwitch(LinearLayout body) {}
+    String rpmLabel(int rpm) { return Integer.toString(rpm); }
+    void move(Page target) { page = target; }
+    void openWarmup(Page back) {}
+    void openOctaneLog(Page back) {}
+    static final String MANUAL_GEAR = "beta", MANUAL_GEAR_ESTIMATE = "estimate";
     boolean saved;
+    String savedKey;
+    int preferenceWrites;
     final ManualUi preferences = this;
     ManualUi edit() { return this; }
-    ManualUi putBoolean(String key, boolean on) { require(MANUAL_GEAR.equals(key), "only display flag"); saved = on; return this; }
+    ManualUi putBoolean(String key, boolean on) { savedKey = key; saved = on; preferenceWrites++; return this; }
     void apply() {}
     interface Tap { void tap(Window w, int which); }
     static class Window {
         Tap on; boolean showing = true;
+        String message, positive;
         boolean isShowing() { return showing; }
         Window setTitle(String t) { return this; }
-        Window setMessage(String m) { return this; }
+        Window setMessage(String m) { message = m; return this; }
         Window setNegativeButton(String t, Tap cb) { return this; }
-        Window setPositiveButton(String t, Tap cb) { on = cb; return this; }
+        Window setPositiveButton(String t, Tap cb) { positive = t; on = cb; return this; }
         void confirm() { on.tap(this, 1); showing = false; }
     }
     Window dialog;
@@ -82,16 +109,64 @@ class ManualUi {
     }
     Text value = new Text(), caption = new Text();
     String ordinaryCaption = "Selector position", description, shownManual;
-    boolean clickable;
+    boolean clickable, shownEstimate;
     ManualUi theme = this; int dim = 1;
     int selectorInk(boolean active) { return active ? 2 : 1; }
     void setContentDescription(String s) { description = s; }
     void setClickable(boolean enabled) { clickable = enabled; }
     ConfirmedDctSelector.Readout shown;
     Sample preview = Sample.OFF, shownPreview;
-''' + method(app, '    private long currentManualStoppedAt(') + method(app, '    private void changeManualGear()') + method(app, '    private void saveManualGear(') + method(tile, '    void show(') + '''
+''' + options + method(app, '    private long currentManualStoppedAt(') + method(app, '    private void changeManualGear()') + method(app, '    private void saveManualGear(') + method(app, '    private static String manualGearPreferenceKey(') + method(tile, '    void show(') + '''
+    void show(ConfirmedDctSelector.Readout reading, String manualGear) {
+        show(reading, manualGear, !FactoryNModeFeed.manualGearNativeProfile());
+    }
+    Button manualGearRow() {
+        LinearLayout body = new LinearLayout();
+        showPerformanceSettings(body);
+        require(body.manualGear != null, "6MT gear row must be visible even on unknown firmware");
+        return body.manualGear;
+    }
+    void checkEstimateOptIn() {
+        Button row = manualGearRow();
+        require(row.text.endsWith("Off") && !engine.manualGearEnabled(), "any firmware still starts opted out");
+        row.press(); require(dialog == null, "missing stopped speed cannot enable estimate");
+        speed(2); row.press(); require(dialog == null, "motion cannot enable estimate");
+        speed(0);
+        row.press(); Window superseded = dialog;
+        require(superseded != null && "Enable 6MT".equals(superseded.positive)
+                && superseded.message.contains("245/35R19") && superseded.message.contains("not a gear sensor"), "explicit stock-car and estimate consent");
+        row.press(); superseded.confirm();
+        require(preferenceWrites == 0 && !engine.manualGearEnabled() && !reports.active(), "superseded dialog cannot opt in");
+        gearLastMoving = true; dialog.confirm();
+        require(preferenceWrites == 0, "late confirmation while moving cannot opt in");
+        gearLastMoving = false; row.press(); foreground = false; dialog.confirm(); foreground = true;
+        require(preferenceWrites == 0, "backgrounded confirmation cannot write a preference");
+        row.press(); ms += 500; dialog.confirm();
+        require(preferenceWrites == 0, "estimate confirmation also requires fresh stopped speed");
+        speed(0); row.press(); dialog.confirm();
+        require(preferenceWrites == 1 && MANUAL_GEAR_ESTIMATE.equals(savedKey) && saved && engine.manualGearEnabled()
+                && !reports.active(), "estimate-specific consent, not recorded and not inherited from N Mode flag");
+        show(UNAVAILABLE, engine.manualGear(ms));
+        require("—".equals(value.text) && "6MT estimate".equals(caption.text), "no-data state has its own qualifier");
+        for (int i = 0; i < 4; i++) {
+            ms += 240;
+            int speed = 41 + i, rpmWord = Math.round(speed * 43.7f * 4);
+            current.onPowerTorqueTurboBoostReceived(new byte[]{0,(byte)(rpmWord >>> 8),(byte)rpmWord,0,0,0,0,0});
+            engine.manualGearPoll(ms, ms, speed, Float.NaN, Float.NaN);
+        }
+        String estimate = engine.manualGear(ms);
+        show(UNAVAILABLE, estimate);
+        require("3?".equals(value.text) && "6MT estimate".equals(caption.text) && description.startsWith("6MT estimate, possible gear")
+                && !clickable, "live estimate keeps its qualifier and never opens a graph");
+        show(REVERSE, estimate); require("R".equals(value.text) && clickable, "ordinary selector wins over estimate");
+        preview = Sample.M3; show(UNAVAILABLE, estimate);
+        require("M3".equals(value.text) && "DCT target".equals(caption.text), "DCT wins over estimate");
+        speed(0); manualGearRow().press();
+        require(preferenceWrites == 2 && !saved && !engine.manualGearEnabled() && !reports.active(), "same option turns estimate off");
+    }
     void check() {
         require(!engine.manualGearEnabled(), "off at launch");
+        require(manualGearRow().text.endsWith("Off"), "supported firmware keeps the normal opt-in");
         changeManualGear(); require(dialog == null, "missing speed");
         speed(10); changeManualGear(); require(dialog == null, "moving car");
         speed(0); changeManualGear(); Window old = dialog; stoppedGeneration++; old.confirm();
@@ -101,6 +176,8 @@ class ManualUi {
         foreground = true; changeManualGear(); Window left = dialog; changeManualGear(); left.confirm();
         require(!saved, "superseded dialog");
         ms += 499; dialog.confirm(); require(saved && engine.manualGearEnabled() && !reports.active(), "display without logging");
+        require(MANUAL_GEAR.equals(savedKey), "native factory beta keeps its existing preference");
+        require(manualGearRow().text.endsWith("On"), "supported toggle displays its saved state");
         show(UNAVAILABLE, engine.manualGear(ms)); require("—".equals(value.text) && !clickable, "no graph on missing code");
         for (int gear = 1; gear <= 6; gear++) {
             byte[] p = new byte[41]; p[4] = (byte) gear;
@@ -122,10 +199,17 @@ class ManualUi {
         speed(0); changeManualGear(); speed(1); dialog.confirm(); require(!saved, "motion at confirm");
     }
     public static void main(String[] args) {
+        for (String[] pair : new String[][]{
+                {"wp_daudioplus_cn7npe_us", "unrecognized-incremental"},
+                {"other-product", "eng.vmadmin.20260903.174430"}}) {
+            android.os.Build.PRODUCT = pair[0];
+            android.os.Build.VERSION.INCREMENTAL = pair[1];
+            begin(); new ManualUi().checkEstimateOptIn();
+        }
         android.os.Build.PRODUCT = "wp_daudioplus_cn7npe_us";
         android.os.Build.VERSION.INCREMENTAL = "eng.vmadmin.20260903.174430";
         begin(); new ManualUi().check(); feed.close(); android.os.Handler.drain();
-        System.out.println("PASS: stopped opt-in, real N Mode listener, 6MT beta digits, accessibility, ordinary/DCT fallback");
+        System.out.println("PASS: stopped opt-in on any firmware, separate estimate preference and qualifier, native beta, ordinary/DCT fallback, no capture");
     }
 }
 '''

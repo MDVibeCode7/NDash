@@ -233,6 +233,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private TextView connection;
     private static final String COLD_OIL_REMINDER = "coldOilReminder";
     private static final String MANUAL_GEAR = "manual.gear.beta.v1";
+    private static final String MANUAL_GEAR_ESTIMATE = "manual.gear.estimate.v1";
     private TextView oilReminder;
     private HeaderArtwork.ParkingBrake parkingBrake;
     private TextView recordingClock;
@@ -338,7 +339,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         gearUsb = new GearUsbExport(getPackageName());
         openedAt = SystemClock.elapsedRealtime();
         engine = new FactoryNModeFeed(this, ui, this::requestRefresh, gearFeedback);
-        engine.setManualGearEnabled(preferences.getBoolean(MANUAL_GEAR, false));
+        engine.setManualGearEnabled(preferences.getBoolean(manualGearPreferenceKey(), false));
         readDisplaySettings();
         myDashManual = preferences.getBoolean(MY_DASH_MANUAL, false);
         car = new FactoryTelemetryFeed(this, ui, this::onFactoryReading, this::updateParkingBrake,
@@ -679,11 +680,12 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         if (oilReminder != null) oilReminder.setVisibility(dash.readings.hasColdOil() ? View.VISIBLE : View.GONE);
         ShiftPattern.Cue shift = dash.cue;
         String manualGear = live != null || track != null ? engine.manualGear(now) : null;
+        boolean manualEstimated = manualGear != null && !FactoryNModeFeed.manualGearNativeProfile();
         if (live != null) {
-            live.show(values, openingPeaks, dash.temperatures, now, shift, selector, manualGear);
+            live.show(values, openingPeaks, dash.temperatures, now, shift, selector, manualGear, manualEstimated);
         }
         if (track != null) {
-            track.show(values, openingPeaks.high(Metric.SPEED), dash.temperatures, now, shift, selector, manualGear);
+            track.show(values, openingPeaks.high(Metric.SPEED), dash.temperatures, now, shift, selector, manualGear, manualEstimated);
         }
         if (drag != null) drag.show(values, shift);
         if (myDashView != null) {
@@ -1977,10 +1979,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             if (!foreground || page != Page.SETTINGS) return;
             move(Page.SHIFT_LIGHT);
         }), 6, -2);
-        if (FactoryNModeFeed.manualGearSupported()) {
-            style.below(body, settingsButton("6MT gear (beta)  ·  " + (engine.manualGearEnabled() ? "On" : "Off"),
-                    v -> changeManualGear()), 6, -2);
-        }
+        String manualGearStatus = engine.manualGearEnabled() ? "On" : "Off";
+        style.below(body, settingsButton("6MT gear (beta)  ·  " + manualGearStatus,
+                v -> changeManualGear()), 6, -2);
         section(body, "MONITORS", "Check warm-up and view the optional Octane Learning monitor.");
         style.below(body, settingsButton("Warm-up  ›", v -> openWarmup(Page.SETTINGS)), 7, -2);
         coldOilSwitch(body);
@@ -1995,9 +1996,14 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             return;
         }
         final long generation = stoppedGeneration;
-        showDialog(dialogBuilder().setTitle("Does your car have a clutch pedal?")
-                .setMessage("For a six-speed manual only, not DCT M mode. While safely parked, confirm to try N Mode gear numbers on Street and Track. "
-                        + "1? to 6? are unverified. A dash means no reading. Use the factory instruments. No log starts.")
+        boolean estimate = !FactoryNModeFeed.manualGearNativeProfile();
+        showDialog(dialogBuilder().setTitle(estimate ? "Stock Elantra N 6MT?" : "Does your car have a clutch pedal?")
+                .setMessage(estimate
+                        ? "For a stock Elantra N with a clutch pedal and 245/35R19 tires only, not DCT M mode. Street and Track can estimate "
+                                + "a forward gear from live speed and RPM. This is not a gear sensor and cannot detect neutral, reverse or clutch position. "
+                                + "A dash means no estimate. Use the factory instruments. No log starts."
+                        : "For a six-speed manual only, not DCT M mode. While safely parked, confirm to try N Mode gear numbers on Street and Track. "
+                                + "1? to 6? are unverified. A dash means no reading. Use the factory instruments. No log starts.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Enable 6MT", (window, which) -> {
                     if (!foreground || page != Page.SETTINGS || settingsGroup != SettingsGroup.SHIFT
                             || window != dialog || !dialog.isShowing()) return;
@@ -2011,8 +2017,12 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void saveManualGear(boolean enabled) {
         engine.setManualGearEnabled(enabled);
-        preferences.edit().putBoolean(MANUAL_GEAR, engine.manualGearEnabled()).apply();
+        preferences.edit().putBoolean(manualGearPreferenceKey(), engine.manualGearEnabled()).apply();
         render();
+    }
+
+    private static String manualGearPreferenceKey() {
+        return FactoryNModeFeed.manualGearNativeProfile() ? MANUAL_GEAR : MANUAL_GEAR_ESTIMATE;
     }
 
     private void coldOilSwitch(LinearLayout body) {

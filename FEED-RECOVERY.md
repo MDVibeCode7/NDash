@@ -1,4 +1,4 @@
-# NDash 0.4.11 · field notes
+# NDash 0.4.12 · field notes
 
 ## Returning from Home
 

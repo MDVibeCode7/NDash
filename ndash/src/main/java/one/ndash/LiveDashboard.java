@@ -290,10 +290,10 @@ final class LiveDashboard extends LinearLayout {
     void previewSelector(DctSelectorPreview.Sample preview) { selector.preview(preview); }
 
     void show(Frame frame, Timeline.Peaks peaks, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
-              ConfirmedDctSelector.Readout gear, String manualGear) {
+              ConfirmedDctSelector.Readout gear, String manualGear, boolean manualEstimated) {
         shiftLamp.show(shift);
         shiftAccent.show(shift);
-        selector.show(gear, manualGear);
+        selector.show(gear, manualGear, manualEstimated);
         for (Tile tile : tiles) {
             TemperatureSamples.Reading temp = temperatures.forMetric(tile.metric);
             if (temp == null) tile.update(tile.peak ? peaks.high(tile.metric) : frame.get(tile.metric), false);

@@ -43,7 +43,7 @@ final class ManualGearCaptureTest {
         ManualGearCapture log = new ManualGearCapture(START, PRODUCT, MAY, APP_BUILD);
         log.finish(End.USER, START + 40);
         String report = log.report();
-        require(report.startsWith("NDash 6MT test v2\napp_version=0.4.11\napp_build=34\n")
+        require(report.startsWith("NDash 6MT test v2\napp_version=0.4.12\napp_build=34\n")
                         && report.contains("\ncallbacks=0\n") && report.contains("\nb4_samples=0\n")
                         && report.contains("\nspeed_samples=0\n") && report.contains("\nrpm_samples=0\n")
                         && ManualGearCapture.summary(report).startsWith("No gear callbacks received."),
