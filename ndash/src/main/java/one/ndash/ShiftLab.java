@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Saved, on-screen shift cue only; independent of the tach red band and powertrain. */
 final class ShiftLab {
     static final String PREF = "shift.lab.v1";

@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Arming is activity-local, never written to disk, a profile, or a radio snapshot. */
 final class RpmTribute {
     static final int THRESHOLD = 5500;

@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Original NDash palettes; the tach treatment and contrast change with each theme. */
 enum DashboardTheme {
     CARBON("N Carbon", "Carbon weave · red segmented sweep", true, true,

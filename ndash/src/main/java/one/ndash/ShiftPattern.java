@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Small, clock-driven cue. Each crossing has a finite pulse count and a lower reset point. */
 final class ShiftPattern {
     enum Cue { NORMAL, GREEN, YELLOW, AMBER, RED, GAP, STEADY_RED }

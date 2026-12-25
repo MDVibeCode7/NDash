@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** A time window over an immutable review, independent of view pixels and recording. */
 final class GraphViewport {
     private static final long MIN_SPAN_MS = 1000;

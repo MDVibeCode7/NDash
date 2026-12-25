@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Display-only DCT selector for the owner-validated Canadian Gen5W firmware. */
 final class ConfirmedDctSelector {
     static final long DISPLAY_AGE_MS = 500;

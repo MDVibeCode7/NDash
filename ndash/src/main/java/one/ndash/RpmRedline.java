@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** A visual marker on the fixed gauge scale. Not a measured ECU rev limiter or shift trigger. */
 final class RpmRedline {
     static final String PREF = "rpm.redline.display.v1";

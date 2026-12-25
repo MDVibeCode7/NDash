@@ -2,7 +2,8 @@
 
 <p align="center">
   <strong>Read-only performance gauges for Hyundai Standard Gen5W</strong><br>
-  NDash runs on your factory head unit with NEMESIS. No phone, OBD adapter or internet required.
+  NDash runs on your factory head unit with NEMESIS. No phone, OBD adapter or internet required.<br>
+  <sub>By TheStarLordz (<a href="https://github.com/MDVibeCode7">MDVibeCode7</a>) and NDash contributors · <a href="#copyright-and-forks">Copyright and forks</a> · <a href="VERIFY.md">Verify a download</a></sub>
 </p>
 
 <p align="center">
@@ -260,9 +261,21 @@ NEMESIS uses `os=any` and `models=any` for this installer. That removes two inst
 
 ## Inspect the source
 
-The [Android app](ndash/src/main/) and [optional settings companion](radio/) are public under [GPLv3](LICENSE). The factory [speed and telemetry reader](ndash/src/main/java/one/ndash/FactoryTelemetryFeed.java) uses read-only getters, the [optional battery reader](ndash/src/main/java/one/ndash/BcmChargeReader.java) checks for a charge estimate, and the [N Mode feed](ndash/src/main/java/one/ndash/FactoryNModeFeed.java) listens for factory readings when available. NDash does not send vehicle control commands. The [Android manifest](ndash/src/main/AndroidManifest.xml) requests no permissions, and the [NEMESIS descriptor](ndash/packaging/NEMESIS.data) installs only the APK, with no service or install hooks.
+The [Android app](ndash/src/main/) and [optional settings companion](radio/) are public under [GPL-3.0-only](LICENSE). The factory [speed and telemetry reader](ndash/src/main/java/one/ndash/FactoryTelemetryFeed.java) uses read-only getters, the [optional battery reader](ndash/src/main/java/one/ndash/BcmChargeReader.java) checks for a charge estimate, and the [N Mode feed](ndash/src/main/java/one/ndash/FactoryNModeFeed.java) listens for factory readings when available. NDash does not send vehicle control commands. The [Android manifest](ndash/src/main/AndroidManifest.xml) requests no permissions, and the [NEMESIS descriptor](ndash/packaging/NEMESIS.data) installs only the APK, with no service or install hooks.
 
 The [build and verification guide](BUILDING.md) shows how to rebuild this version without a signing key and compare it with the matching signed APK. The private signing key, vehicle logs, and Hyundai binaries are not in the source. Use an original signed installer, not a local unsigned build, to update an existing install.
+
+## Copyright and forks
+
+Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.
+
+You can copy, modify and redistribute NDash, including commercially, under [GPL-3.0-only](LICENSE). See the [project notice](NOTICE) for the original credits and scope. If you distribute a copy:
+
+- Preserve the required copyright, licence and no-warranty notices. Include the GPLv3 licence.
+- For a modified version, clearly state that you changed it, give a relevant date and keep the covered work as a whole under GPLv3.
+- For an APK or NEMESIS ZIP, provide the matching **Corresponding Source** under section 6. For a download, one option is to offer the complete source and build scripts alongside it at no extra charge. A link to unmodified upstream code doesn't cover your changes.
+
+**Please label independent builds as unofficial.** Use a distinct name and icon so people can tell who published a build. A simple credit works: “Based on NDash by TheStarLordz (MDVibeCode7) and NDash contributors. This is an unofficial fork.” These branding requests are not extra licence conditions. The [licence](LICENSE), especially sections 4–6, governs redistribution.
 
 ## Report a bug
 

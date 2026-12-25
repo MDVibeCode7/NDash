@@ -29,7 +29,7 @@ Check the six compiled launcher icons with `python3 tests/test_launcher_icons.py
 
 ## Compare against the signed release APK
 
-If you have the matching signed APK (Android build 48), check `NDash-0.4.11.apk` against `NDash-0.4.11.sha256`. Then run with Python 3:
+First [verify the download and signing certificate](VERIFY.md) for `NDash-0.4.11.apk` (Android build 48). The [v0.4.11 tag](https://github.com/MDVibeCode7/NDash/tree/v0.4.11) is the source as released. Then run with Python 3:
 
 ```sh
 python3 scripts/verify-apk.py build/NDash-0.4.11-unsigned.apk /path/to/NDash-0.4.11.apk
@@ -58,7 +58,7 @@ python3 scripts/verify-apk.py build/NDash-Settings-1.0.0-unsigned.apk /path/to/s
 ./scripts/package-radio.sh /path/to/signed/NDash-Settings-1.0.0.apk
 ```
 
-The helper is optional. It uses `one.ndash.settings`, not `one.ndash`. Sign the APKs separately with the same certificate for the two-way package and signature checks. The helper packager verifies a signed helper, not the signature relationship to a separate app. Do not distribute a local rebuild as an official update. Both apps support the Android 19 v1 signature scheme. The release SHA-256 list additionally covers documentation, matching source, the Store icon and the helper.
+The helper is optional. It uses `one.ndash.settings`, not `one.ndash`. Sign the APKs separately with the same certificate for the two-way package and signature checks. The helper packager verifies a signed helper, not the signature relationship to a separate app. Do not distribute a local rebuild as an official update. Both apps support the Android 19 v1 signature scheme. The dashboard checksum list includes its documentation, matching source and Store icon. Use the [separate helper checksums](https://github.com/MDVibeCode7/NDash-Settings/releases/download/v1.0.0/NDash-Settings-1.0.0.sha256) for NDash Settings.
 
 ## License and reporting
 

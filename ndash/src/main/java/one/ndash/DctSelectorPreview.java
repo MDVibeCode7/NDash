@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 import one.ndash.ConfirmedDctSelector.Readout;
 import one.ndash.ConfirmedDctSelector.Receipt;
 

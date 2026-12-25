@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Main-thread, per connection. These are pauses after delivery, never deadlines to catch up to. */
 final class LivePollPace {
     private static final int ORDINARY_MS = 125, QUICK_MS = 64;

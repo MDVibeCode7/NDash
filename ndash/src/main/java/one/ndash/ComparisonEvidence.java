@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 import static one.ndash.UnifiedEvidence.count;
 
 /** V9. Capture-local counters. No packets, vehicle queries, or new display interpretations. */

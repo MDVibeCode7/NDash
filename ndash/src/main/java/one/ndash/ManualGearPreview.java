@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Display-only N Mode experiment, scoped to one uninterrupted series of clear factory polls.
  * Session owns the lock. No recorder, selector, graph or vehicle action consumes these labels. */
 final class ManualGearPreview {

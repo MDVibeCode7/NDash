@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 import java.util.Arrays;
 
 /** Immutable, ordered dashboard layout; no Android or telemetry dependency. */

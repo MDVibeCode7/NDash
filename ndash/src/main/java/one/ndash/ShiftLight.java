@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** User-set overlay only. It never changes the vehicle, RPM limit, or transmission. */
 final class ShiftLight {
     static final int MIN_RPM = 3000;

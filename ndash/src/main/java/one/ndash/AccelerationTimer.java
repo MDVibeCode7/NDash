@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Read-only standing and rolling estimates from timestamped factory speed observations. */
 final class AccelerationTimer {
     private static final float STOPPED_KMH = 0.5f;

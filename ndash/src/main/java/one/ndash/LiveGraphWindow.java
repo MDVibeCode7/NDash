@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Foreground snapshot presets, independent of dashboard sparklines and saved drives. */
 enum LiveGraphWindow {
     SECONDS_20(20, "20 seconds"), SECONDS_30(30, "30 seconds"), MINUTE_1(60, "1 minute"),

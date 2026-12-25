@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Only called under the consenting AdvancedLog's lock. No packet references or vehicle calls. */
 final class AdvancedTrace {
     static final String SHIFT = "# shift,elapsed_ms,selector_raw,target_raw,alternate_raw,type_raw,confirm_raw\n";

@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Dimensionless illustration geometry, not a steering ratio or vehicle path model. */
 final class SteeringVisual {
     private static final float MAX_TIP_OFFSET = .60f;

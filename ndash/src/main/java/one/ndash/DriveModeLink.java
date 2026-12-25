@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** One foreground display session. Only the last mode and its timing may cross a Home visit. */
 final class DriveModeLink {
     static final String BADGE = "driveModeBadge", AUTO = "driveModeTheme";

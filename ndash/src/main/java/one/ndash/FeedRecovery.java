@@ -1,5 +1,5 @@
+// Copyright (C) 2026 TheStarLordz (MDVibeCode7) and NDash contributors.  SPDX-License-Identifier: GPL-3.0-only
 package one.ndash;
-
 /** Session-local policy. All transitions happen under Session's lock; no timers, I/O or factory calls here. */
 final class FeedRecovery {
     enum State { OPENING, REGISTERED, REFRESHING, RETRYABLE, DENIED, UNAVAILABLE, DETACH_FAILED }
