@@ -63,7 +63,7 @@ final class MyDashEditPanel extends LinearLayout {
         summary = style.title("", 17);
         summary.setGravity(Gravity.CENTER);
         style.below(sample, summary, 2, -2);
-        preview = new MyDashView(context, style, units, MyDashLayout.EMPTY);
+        preview = new MyDashView(context, style, units, MyDashLayout.EMPTY, MyDashView.Surface.EDITOR);
         style.fill(sample, preview);
         note = style.label("", 14, style.theme.dim);
         note.setGravity(Gravity.CENTER);
@@ -259,7 +259,7 @@ final class MyDashEditPanel extends LinearLayout {
 
     private String hint(Tile t) {
         if (t.gauge.saved()) return "Saved runs only. A dash means no matching result.";
-        if (t.gauge == Gauge.DCT) return "DCT selector or DCT target, not measured engagement.";
+        if (t.gauge == Gauge.DCT) return "DCT selector or target. For 6MT, enable the tentative display under RPM & Shift. Not measured engagement.";
         if (t.mode == Mode.PEAK || t.mode == Mode.BOTH) return "Peak is the highest reading this session.";
         if (t.mode == Mode.RANGE) return "Current value with this session’s low and high.";
         if (t.face == Face.AUTO) return "Auto changes style as you resize this tile.";

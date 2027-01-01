@@ -18,7 +18,7 @@ final class MyDashLayout {
         COOLANT("Coolant temperature"), LONG_G("Longitudinal G"), LAT_G("Lateral G"),
         STEERING("Steering angle"), PEDAL("Accelerator (raw)"), BRAKE("Brake (raw)"),
         CHARGE("12V charge"), POWER("Power estimate"), TORQUE("Torque estimate"),
-        DCT("DCT selector / target"), COMBINED_G("Combined G"), TEMP_DELTA("Oil − coolant"),
+        DCT("Gear · DCT / 6MT"), COMBINED_G("Combined G"), TEMP_DELTA("Oil − coolant"),
         LAST_100("Last 0–100 km/h"), BEST_100("Best 0–100 km/h"), LAST_60("Last 0–60 mph"), BEST_60("Best 0–60 mph"),
         LAST_60FT("Last 60 ft split"), LAST_EIGHTH("Last ⅛ mile"), LAST_QUARTER("Last ¼ mile"),
         BEST_QUARTER("Best ¼ mile"), FINISH_QUARTER("Last ¼ mile finish speed");

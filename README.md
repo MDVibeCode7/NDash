@@ -2,12 +2,12 @@
 
 <p align="center">
   <strong>Read-only performance gauges for Hyundai Standard Gen5W</strong><br>
-  NDash runs on your factory head unit with NEMESIS. No phone, OBD adapter or internet required.<br>
+  NDash runs on your factory head unit with NEMESIS. Factory Data needs no phone, OBD adapter or internet.<br>
   <sub>By TheStarLordz (<a href="https://github.com/MDVibeCode7">MDVibeCode7</a>) and NDash contributors · <a href="#copyright-and-forks">Copyright and forks</a> · <a href="VERIFY.md">Verify a download</a></sub>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MDVibeCode7/NDash/releases/download/v0.4.12/one.ndash-0.4.12-nemesis-usb.zip">Download 0.4.12 for USB</a></strong><br>
+  <strong><a href="https://github.com/MDVibeCode7/NDash/releases/download/v1.0.0/one.ndash-1.0.0-nemesis-usb.zip">Download 1.0.0 for USB</a></strong><br>
   <a href="#install-with-nemesis">Install guide</a> ·
   <a href="COMPATIBILITY.md">Compatibility</a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -24,7 +24,57 @@
 
 > **Updating?** Export your drives, runs, reports and layouts first. NEMESIS Manager may delete app data. The [optional settings helper](#optional-settings-backup) only restores preferences it saved before the update.
 
-## What’s new in 0.4.12 · Build 49
+## NDash 1.0.0 · Build 63
+
+**New since 0.4.12:** Preview your pages during setup, choose from 19 built-in themes, or download approved Community designs. You can now save display settings automatically on compatible radios and make a separate USB backup of layouts, themes, drives and runs. [Read the upgrade guide first](UPDATES.md).
+
+**Match the menus to a Freeform V3 design.** While parked, open **Settings → Customization → Themes & Colors → Downloaded** and preview the design. If a Custom Look preview opens first, tap **Back** once to see the tabs. Under **Settings & menus**, choose **Keep my colours** (default) or **Match theme**, then **Apply**. Back discards the selection. To change just the colours, reopen the active download, select the other option and apply it. Switching to another revision starts with your own colours.
+
+Matching uses the creator’s Street background and accent, even when previewing Track or My Dash. NDash chooses readable panels and text and adjusts low-contrast accents. It changes the appearance of NDash menus, dialogs and graphs, not your settings, alerts, dashboard artwork, Drag, My Dash grid or Garage assignments. A configured drive-mode colour override still takes priority. Existing V3 themes work without a new export. V2 and built-in themes keep their normal behaviour.
+
+On a clutch-pedal Elantra N, safely park and open **Settings → RPM & Shift → 6MT gear (beta)**. Known layouts try the tentative N Mode value first. Only on a stock Elantra N manual with 245/35R19 tires, you can also turn on **6MT estimate fallback**. Other layouts offer the estimate directly. The options are off by default. **6MT status** explains a missing reading. Street, Track and the gear tile on My Dash or Community pages distinguish **6MT beta** from **6MT estimate**. A `?` means tentative; `—` is not neutral. Neither changes recordings, DCT, editing or Park. [6MT details](COMPATIBILITY.md#clutch-pedal-six-speed-6mt).
+
+**Advanced Logs V10** adds optional private vehicle details and passive listener diagnostics to the normal dashboard report. Existing captures retain their original format. [What is recorded](FIELD-LOG-GUIDE.md).
+
+**Community** is in Themes & Colors. The browser supports approved Full Custom V2 and Freeform V3 designs. Studio exports are appearance data, not installers. Sync, Download and Apply are separate steps.
+
+**Change Logs:** On an update, NDash offers a QR code at a verified stop. **Okay** dismisses it for that build. **Back** defers it without a repeat in the same visit. If the radio cannot confirm a safe stop, use **Settings → General → Change Logs** while parked. The code points to `https://ndash.ca/changelog` on your phone, not a browser or sign-in on the radio. The website rolls out separately. If it opens the homepage, read the [full change log here](CHANGELOG.md). An install that loses all data and has no recoverable copy looks like a new install and starts with Welcome instead.
+
+### Use a reviewed design
+
+Open **Settings → Customization → Themes & Colors**. The gallery uses the same four tabs as Studio’s In-car preview:
+
+- **Official** includes all 19 built-in themes. Tap a card, then try Street, Track or My Dash. **Enlarge** opens the preview; **Back** closes it, then returns to the gallery. Scroll below the cards for Custom Look.
+- **Community** lists approved Full Custom V2 and Freeform V3 revisions. With fresh stopped speed and confirmed factory Park, connect to Wi-Fi and tap **Sync**. This refreshes the catalogue and renders small Street pictures with sample data. It never activates a design. If an older entry lacks artwork, sync again. Open an unsaved design over Wi-Fi to check its current revision, then choose **Download** to keep a copy.
+- **Downloaded** works offline while parked. Preview the saved revision and tap **Apply**. Removing its download does not remove the active dashboard. To revert, choose **Use built-in theme** or apply a built-in theme while parked. A missing or unreadable active copy falls back to the built-in view.
+- **Favourites** collects hearts on this radio. This is not a download. Without confirmed Park, only official favourites are shown.
+
+**Freeform V3:** In Studio, place the Settings gear separately on Street, Track and My Dash. Leave space around it, especially on a compact screen. The gear is a picture in the preview. After Apply it opens NDash Settings, even above another layer. This is the only Settings button on a live V3 page. The design fills a 1920 × 720 dashboard without a header and scales proportionally at other sizes. Include clock and drive mode layers where you want them. Swipe between enabled pages, even with page buttons enabled for other layouts. NDash keeps active warnings and recording indicators visible. A paused My Dash edit can temporarily show its recovery controls.
+
+The dashboard uses NDash readings, not the samples on the cards. Parking, network and foreground checks come from the app and Android, not the switches in the browser simulator.
+
+- The artwork replaces Street and Track and can appear on an already enabled My Dash. Drag, the saved My Dash grid, the gallery palette, units, Park checks and shift controls stay native. To see a grid edit instead of the artwork, switch back to a built-in design. For Full Custom V2 on a wide radio, the native controls sit over the two reserved upper corners, leaving the center of the 1920 × 720 drawing visible. Small displays, a paused My Dash edit, conflicting top-corner readings or page buttons over top-center artwork use a separate strip instead. The app keeps the drawing proportional and graph taps aligned. Fonts and units can differ from the browser.
+- Sync reads the two public collections over HTTPS, not creator accounts. It processes at most 100 entries in total, including older formats, and skips Standard V1. If either collection fails, the previous catalogue stays available. An over-limit or invalid response cancels the refresh instead of publishing a partial list. Up to 24 downloads and the active copy are private to this installation. Removing a listing does not remotely erase saved designs. The active copy is independent of downloads. Automatic display backup does not include these files; uninstalling may remove them. The separate manual USB backup can include them.
+- Sync depends on a connected Wi-Fi default network, working platform TLS and the approved Firebase collection. No certificate checks are disabled. The digest checks a revision for changes, not a publisher signature. NDash does not import standalone Studio exports. Only restore a trusted backup you made yourself. Availability on a particular head unit depends on its firmware and connectivity.
+
+### Manual USB backup & restore
+
+In Build 63, stop recording and stay stopped in factory Park. Use **Settings → General → USB backup & restore** to save layouts, downloaded themes, favourites, saved drives and drag runs. Keep the verified `.ndashbackup` file private: it is **not encrypted**. Select and review a file before confirming a restore. Existing settings and files take priority. Garage stays in automatic display backup. This does not transfer permissions, adapters or safety opt-ins. See [recovery and first-upgrade limits](UPDATES.md).
+
+### Automatic backup
+
+- **Welcome to NDash** introduces the dashboard, lets you turn My Dash on or off and sets up your pages. Reorder pages with the arrows, show or hide them, choose your start page and turn on page buttons if you prefer them to swipes. **Finish** saves; **Skip setup** keeps the defaults. You can change them later in **Settings → Customization**.
+- **One-app backup:** On a compatible NEMESIS 1.18+ package, turn on **Automatic backup** at the end of setup or in **Settings → General**. The dashboard, including My Dash, RGB colours and Garage, then saves automatically. Other apps on the radio can read these settings and profile names. [Before your first update](UPDATES.md).
+- New installs use **Factory Data** without an adapter. Existing saved source choices are respected.
+- **OBD · Early testing:** Choose **Factory Data + OBD Assist** or **OBD Data Only** under **Settings → Diagnostics → Data Source**. [Set up an ELM327 adapter](OBD.md) over local Wi-Fi or paired Bluetooth Classic. Test real returns before applying. Only standard current-data queries are implemented. This is not a claim of tested car or radio support.
+
+**Use the signed USB installer above.** The local [source build](BUILDING.md) produces an unsigned APK for verification only.
+
+- Choose [one theme for the whole app](#instrument-styles). The seven original Classic NDash themes and twelve additional designs are in the same list. Previewing never changes the saved theme.
+- Built-in dashboards on compact displays fit Street, Track, Drag and My Dash to the space below the header. Settings and the placement editor can still scroll. Wide Classic keeps its original instrument layout.
+- A separate **NDash Settings** installation is still supported, not required for one-app backup. Keep any existing helper until you have verified migration. Save presets, drives and runs separately before updating.
+
+## Earlier changes in 0.4.12 · Build 49
 
 **6MT gear (beta)** is no longer hidden by firmware. While safely parked on a clutch-pedal car, open **Settings → RPM & Shift → 6MT gear (beta) → Enable 6MT**. Street and Track keep the original tentative N Mode reading on known layouts. On other firmware, **6MT estimate** can show a possible gear such as **3?** using fresh speed and RPM on a stock Elantra N 6MT with 245/35R19 tires. A dash means no estimate, not neutral. The option is off by default, does not start a log, and does not require a firmware update. See [6MT compatibility](COMPATIBILITY.md#clutch-pedal-six-speed-6mt) and [the full changelog](CHANGELOG.md).
 
@@ -32,7 +82,7 @@
 
 **12V charge:** If the usual battery reading is missing, NDash checks two alternative readings from the body control module. See the estimate and its source in **Settings → Diagnostics → Signal check → Selector & 12V details**. A dash means there’s no usable reading. This is the car’s estimate of charge, not voltage or a battery health test. Availability depends on the radio. No extra app is required.
 
-**Coming from 0.4.6?** [My Dash 2.0](#dashboards-and-settings) lets you arrange up to 16 gauges on a 12 × 8 grid. Drag and resize tiles, customize the faces and keep session highs. If editing pauses, you can resume completed changes and Undo once the car is safely parked again. [Advanced Logs V9](FIELD-LOG-GUIDE.md) helps diagnose missing signals without uploading anything.
+**Coming from 0.4.6?** [My Dash 2.0](#dashboards-and-settings) lets you arrange up to 16 gauges on a 12 × 8 grid. Drag and resize tiles, customize the faces and keep session highs. If editing pauses, you can resume completed changes and Undo once the car is safely parked again. [Advanced Logs V10](FIELD-LOG-GUIDE.md) helps diagnose missing signals without uploading anything.
 
 **Last drive mode:** NDash requests a current profile on opening where supported. If that read misses, it can try again after RPM data arrives. A short visit to Home, the N logo exit or switching away twice can keep the last recognized mode and its optional theme in this app process. The fallback needs a valid RPM reading less than 2.5 seconds into the return and less than five minutes after leaving. Another brief pause before that reading does not reset the five minutes. A real mode event or valid new profile replaces the fallback. **LAST MODE** is not confirmation of the current selection: if the radio missed a change while away, check the cluster.
 
@@ -52,41 +102,41 @@ See [parked checks](TESTER-NOTES.md) and the [full changelog](CHANGELOG.md) for 
 
 On the active dashboard, NDash checks speed, steering, accelerator and brake inputs more often when the radio responds quickly. It returns to the normal pace if the radio gets busy. RPM and boost still update at the rate the car sends them.
 
-If you’re upgrading from 0.4.1, you can now preview **18 gauge styles**. Recent oil and coolant readings show **LAST** [while NDash reconnects](FEED-RECOVERY.md). If a gauge stops updating, [Advanced Logs V9](FIELD-LOG-GUIDE.md) can record the gaps in a single private report.
+If you’re upgrading from 0.4.1, you can now preview **18 gauge styles**. Recent oil and coolant readings show **LAST** [while NDash reconnects](FEED-RECOVERY.md). If a gauge stops updating, [Advanced Logs V10](FIELD-LOG-GUIDE.md) can record the gaps in a single private report.
 
-[Dashboards](#dashboards-and-settings) · [Seven themes](#seven-themes) · [Gauge guide](#reading-the-gauges) · [Inspect the source](#inspect-the-source) · [Report a bug](#report-a-bug)
+[Dashboards](#dashboards-and-settings) · [Instrument styles](#instrument-styles) · [Seven color themes](#seven-themes) · [Gauge guide](#reading-the-gauges) · [Inspect the source](#inspect-the-source) · [Report a bug](#report-a-bug)
 
 ## Install with NEMESIS
 
 1. Park safely. Check [compatibility](COMPATIBILITY.md) and confirm your Standard Gen5W head unit already runs **NEMESIS 1.17 or newer**.
 2. If upgrading, export important logs, runs, reports and layouts first; NEMESIS Manager can remove the previous APK and its data. If you installed the old **NDash Factory Strip Trial**, uninstall **that helper** from NEMESIS Manager first. If it reports recovery pending, don't force removal.
-3. Download the [NDash 0.4.12 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.12/one.ndash-0.4.12-nemesis-usb.zip). Extract the **outer ZIP** to the root of a clean USB drive. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
+3. Download the [NDash 1.0.0 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v1.0.0/one.ndash-1.0.0-nemesis-usb.zip). Extract the **outer ZIP** to the root of a clean USB drive. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
 4. Insert the USB and confirm the NDash install in NEMESIS Manager. Launch **NDash** from Android Apps or My Packages. Remove it through My Packages if you no longer need it.
 
-[Signed release files](https://github.com/MDVibeCode7/NDash/releases/tag/v0.4.12) · [Checksums](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.12/NDash-0.4.12.sha256) · [All releases](https://github.com/MDVibeCode7/NDash/releases)
+[Signed release files](https://github.com/MDVibeCode7/NDash/releases/tag/v1.0.0) · [Checksums](https://github.com/MDVibeCode7/NDash/releases/download/v1.0.0/NDash-1.0.0.sha256) · [All releases](https://github.com/MDVibeCode7/NDash/releases)
 
 <details>
 <summary>Which file do I need? USB installer, Store package and APK</summary>
 
 Use the USB installer for NEMESIS Manager. Do not mix installers on one stick. Local unsigned builds are for verification only.
 
-| 0.4.12 file | Use |
+| 1.0.0 file | Use |
 | --- | --- |
-| `one.ndash-0.4.12-nemesis-usb.zip` | Manual installation through NEMESIS using a USB drive. |
-| `one.ndash-0.4.12-nemesis-package.zip` | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
-| `NDash-0.4.12.apk` | For an existing supported APK installation path. Not needed if you used the USB installer. |
-| `NDash-0.4.12.sha256` | Verify the downloads before installing. |
+| `one.ndash-1.0.0-nemesis-usb.zip` | Manual installation through NEMESIS using a USB drive. |
+| `one.ndash-1.0.0-nemesis-package.zip` | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
+| `NDash-1.0.0.apk` | For an existing supported APK installation path. Not needed if you used the USB installer. |
+| `NDash-1.0.0.sha256` | Verify the downloads before installing. |
 
-Android build **49** uses the regular app identity. An in-place APK update requires the existing NDash release certificate. NEMESIS 1.17 or newer is required for [descriptor 1.2](https://github.com/xwtk/hmg_nemesis/wiki/Packages#2-nemesisdata--nemesis). Manager may not offer an update if your private build is also named 0.4.12. Stop if an update is refused. Do not force it.
+Android build **63** uses the regular app identity. An in-place APK update requires the existing NDash release certificate. NEMESIS 1.17 or newer is required for [descriptor 1.2](https://github.com/xwtk/hmg_nemesis/wiki/Packages#2-nemesisdata--nemesis). Manager may not offer an update if your private build is also named 1.0.0. Stop if an update is refused. Do not force it.
 
 </details>
 
 ### Optional settings backup
 
 <details>
-<summary>Keep preferences on the radio with the separate NDash Settings helper</summary>
+<summary>Already have the separate NDash Settings helper?</summary>
 
-**NDash Settings 1.0.0** (`one.ndash.settings`) is an independent local helper. It is not part of the main installer. To use it, install [`one.ndash.settings-1.0.0-nemesis-usb.zip`](https://github.com/MDVibeCode7/NDash/releases/download/v0.4.6/one.ndash.settings-1.0.0-nemesis-usb.zip) separately on a clean USB root, open the helper, then open NDash. Look under **Settings → General → Radio backup** for **Saved on this radio** before a later update. Keep the helper installed. A clean NDash reinstall can restore the saved preferences. If the app reports a conflict, **Use current settings instead** replaces the backup with the current settings; only choose it if you want that replacement.
+**NDash Settings 1.0.0** (`one.ndash.settings`) is an independent local helper. It is not part of the main installer. To use it, install [`one.ndash.settings-1.0.0-nemesis-usb.zip`](https://github.com/MDVibeCode7/NDash-Settings/releases/download/v1.0.0/one.ndash.settings-1.0.0-nemesis-usb.zip) separately on a clean USB root, open the helper, then open NDash. Look in **Settings → General** for the private radio backup status (called **Radio backup** in 0.4.12) and check for **Saved on this radio** before a later update. Keep the helper installed. When there is no full NEMESIS copy, a clean NDash reinstall can restore the helper’s saved preferences. If the app reports a conflict, **Use current settings instead** replaces the backup with the current settings; only choose it if you want that replacement.
 
 The helper does not save drives, run history, private reports or live readings. Removing it deletes its copy. It cannot recover data from 0.4.0 or transfer another app's settings.
 
@@ -125,7 +175,7 @@ Tap a gauge in the editor to change its reading, face, digit size, accent and la
 
 ## Build this layout
 
-To match the red dashboard at the top, select **N Carbon** under **Settings → Customization → Themes & Colors**. Then open **Customization → My Dash** and enable the page.
+To match the red dashboard at the top, select **N Carbon** under **Settings → Customization → Themes & Colors**, then **Apply theme**. Then open **Customization → My Dash** and enable the page.
 
 1. While safely parked, hold a gauge or an empty spot for three seconds.
 2. On an empty grid, tap **+ Add Gauge**, choose a reading and tap a style preview. Add the three top gauges first, left to right. Scroll down for the larger faces.
@@ -162,11 +212,39 @@ Tap **Save My Dash**. To change an existing tile, tap it while editing. A fixed 
 - **Customization:** open **Clock & Top Bar** to show page buttons or change the clock style. By default the clock sits beside the last recognized drive mode, and the page buttons are hidden. The badge depends on fresh engine data. **Drive Mode Themes** changes the colors, not the car’s drive mode.
 - **Garage:** save profiles, assign them to dashboards or use **Share a Look**. A `.ndashlook` shares appearance and layout; a `.ndashdash` shares the gauge canvas only. Preview the file before applying it. These are presets, not installers.
 - **RPM & Shift:** adjust the redline separately from the Shift Lab cue. Simulated preview requires Park. The optional, silent **Cold oil reminder** uses fresh oil readings below 60 °C, not held data.
-- **Logs:** start **Advanced Logs V9** when troubleshooting. Personal drive recording, saved drives and Run history are in the same section. **Passenger view**, also under **Diagnostics**, offers quick settings and live readings without starting private logging. Drivers should park before using the controls.
+- **Logs:** start **Advanced Logs V10** when troubleshooting. Personal drive recording, saved drives and Run history are in the same section. Passenger View and its shortcuts have been retired. If motion interrupts Advanced Logs or Octane setup, NDash returns to your dashboard. An active recording continues under its normal limits. Park before using the controls.
 - **Diagnostics:** check signal health and use the opt-in [volunteer guide](FIELD-LOG-GUIDE.md) if a reading is missing or wrong. A normal drive does not start a compatibility report.
-- **General:** check radio backup, app version and credits. A separate, optional brief full-screen effect is off by default.
+- **General:** check radio backup, Change Logs, app version and credits. A separate, optional brief full-screen effect is off by default.
 
 </details>
+
+## Instrument styles
+
+While parked, open **Settings → Customization → Themes & Colors**. Tap a name or use the arrows, then switch the preview between **Street**, **Track** and **My Dash**. It uses simulated readings with your units and layouts. An empty My Dash shows a labeled Daily example, never a new saved layout. **Apply theme** changes the instruments and the colors in Settings, Logs, Garage, graphs and NDash dialogs together. **Back** discards the preview.
+
+| Style | What changes |
+| --- | --- |
+| Classic NDash | Original layout. Choose any of the seven original themes, e.g. N Carbon, for this layout. |
+| Apex GT | Full central tach flanked by boost and G force. Speed leads on Street, RPM on Track. Tap either number for its graph. |
+| Splitline | Slanted rev strip and angled selector. |
+| Nightshift ’86 | Amber digital numerals and a stepped rev display. |
+| Twin Spark | Two ivory analog dials. |
+| Afterglow | Sunset grid and neon instruments. |
+| Vector R | Opposing RPM banks and a framed selector. |
+| Paperwhite | Light panels and fine scale markings. |
+| Pulse Lab | Recent samples in scope-style traces. |
+| Night Flight | Moving RPM and boost tapes, with a steering indicator above speed. |
+| Pit Lane | Yellow pit-board headings and a wide rev strip. |
+| Endurance | Blue and amber gauges with side-by-side readings. |
+| Time Attack | Vertical shift ladder and high-contrast speed display. |
+
+Apex GT through Night Flight include their original colors automatically. The full-width artwork uses the default hidden dashboard buttons and paired clock. Explicitly shown buttons or a separate clock keep the standard toolbar. Tap the N mark to exit or the cog for Settings. Live screens keep the real time, connection and warning states. Pulse Lab plots the measured history, never the future part of a simulated trace.
+
+Styles change Street and Track instruments. Drag follows the colors but keeps the timer controls. **Keep faces** is the default for My Dash. **Styled faces** changes eligible RPM, speed and boost artwork, preserving explicit traces and rev lamps. Neither choice edits your saved faces, positions, modes or sizes. The editor shows your original faces so you can see each edit and Undo. Styled faces return on the live dash.
+
+A previously saved mix of instruments and colors still opens as saved. To switch back to the design’s own colors, tap its name and apply it. **Custom Look** still lets you edit colors separately without changing the gauges.
+
+If enabled, automatic drive-mode colors take priority across NDash. An open editor is not rebuilt on a mode event. A Garage assignment restores its own colors on tab entry. Color edits while assigned last for that tab visit, without changing the manual palette or the saved profile. Instrument design and the face option are global. Garage and Share a Look store a design’s colors as RGB, without its artwork or any temporary drive-mode colors. Loading a profile or importing a full look uses its saved colors; the separate canvas-only import still changes only the canvas.
 
 ## Seven themes
 
@@ -189,7 +267,7 @@ Choose **Settings → Customization → Themes & Colors**. N Carbon is the defau
 
 N Circuit was previously called N Mode Inspired. If you already chose it, your selection keeps the same look. Themes don’t change factory drive mode or shift behavior.
 
-Under **Settings → Customization → Themes & Colors → Custom Look**, choose a base theme and use the swatches or RGB sliders to adjust the background, accent, and panels. The native preview shows sample data and any color adjustments for readability. **Save look** applies your draft; **Back** leaves it unchanged. Picking a preset switches away without deleting your saved custom colors. Use **Reset colors**, then **Save look**, to return to the base theme.
+Under **Settings → Customization → Themes & Colors → Custom Look**, use the swatches or RGB sliders to adjust the background, accent, and panels. The native preview shows sample data and any color adjustments for readability. **Save look** applies your draft; **Back** leaves it unchanged. Applying a preset switches away without deleting your saved custom colors. Use **Reset colors**, then **Save look**, to return to the base colors while keeping the instrument layout.
 
 **Settings → RPM & Shift → RPM redline** moves the red band on Street and Track without changing the 8,000 RPM display scale. It defaults to **6,700 RPM**; choose **5,000–7,800 RPM** in 100 RPM steps (including **7,200 RPM**), then select **Save redline**. Custom Look keeps the boundary visible even if the accent matches the red fill. This is a display preference, not a reading or adjustment of the ECU's rev limiter. Set the separate shift cue in **RPM & Shift**.
 
@@ -225,22 +303,22 @@ An interrupted speed feed, an implausible jump or leaving Drag cancels an active
 
 NDash estimates distance from factory speed samples. Distance runs show a 60 ft split and estimated finish speed. The quarter mile adds an eighth-mile split. There is no GPS, one-foot rollout, or track timing equipment involved. Finish speed is the estimate at the line, not a measured trap-speed average. Don't compare the displayed tenths to a timing slip as if they were measured the same way.
 
-### Advanced Logs V9
+### Advanced Logs V10
 
-If a reading is missing or wrong, follow the [recording guide](FIELD-LOG-GUIDE.md). Start in **Settings → Logs → Advanced Logs V9** while safely parked. The report stays on the radio unless you export it. Share it privately, not in a public issue.
+If a reading is missing or wrong, follow the [recording guide](FIELD-LOG-GUIDE.md). Start in **Settings → Logs → Advanced Logs V10** while safely parked. The report stays on the radio unless you export it. Share it privately, not in a public issue.
 
 <details>
 <summary>What the report includes, DCT detection and the 6MT option</summary>
 
-Gear and paddle evidence, available drive and engine readings, thermal/feed gaps and reconnects, product/firmware/Android information, public declarations and any chosen baseline notes go into the same report. No separate Gear, 6MT or Octane recording is needed. For an unknown packet layout, V9 records callback sizes, timing and which byte positions changed, not raw gearbox fields from those packets. It can still record a qualified selector or target when the full reading is visible on the live dashboard. No ECU scan, VIN, GPS, system log collection or upload.
+Gear and paddle evidence, available drive and engine readings, thermal/feed gaps and reconnects, product/firmware/Android information, public declarations and any chosen baseline notes go into the same report. No separate Gear, 6MT or Octane recording is needed. For an unknown packet layout, V10 records callback sizes, timing and which byte positions changed, not raw gearbox fields from those packets. It can still record a qualified selector or target when the full reading is visible on the live dashboard. No ECU scan, VIN, GPS, system log collection or upload.
 
 **I accept · Start** starts a private recording, not an upload. The checks work by interface, not by assuming a particular Hyundai, Kia or Genesis model. A fuel rail pressure name is a lead, not an OBD measurement.
 
-After parking again, stop or reopen the completed private report. During review you can choose specific saved drives and runs to include. **Save to USB** produces a single `NDash-advanced-v9-*.txt`. Older reports still open and export in their original formats. Personal archives can still be viewed and exported separately as CSV. See the [volunteer guide](FIELD-LOG-GUIDE.md).
+After parking again, stop or reopen the completed private report. During review you can choose specific saved drives and runs to include. **Save to USB** produces a single `NDash-advanced-v10-*.txt`. Older reports still open and export in their original formats. Personal archives can still be viewed and exported separately as CSV. See the [volunteer guide](FIELD-LOG-GUIDE.md).
 
-DCT detection is automatic. It neither starts a recording nor authorizes Park. A session can start directly in Drive, but if NDash opens partway through a paddle override, it needs to see a fresh **D** before it can show a numbered Drive target. [Missing, stale or conflicting readings](COMPATIBILITY.md#automatic-dct-detection) never supply a target.
+DCT detection is automatic. It neither starts a recording nor authorizes Park. The dashboard can detect Drive after opening NDash, but if it opens partway through a paddle override it needs to see a fresh **D** before it can show a numbered Drive target. [Missing, stale or conflicting readings](COMPATIBILITY.md#automatic-dct-detection) never supply a target.
 
-For a clutch-pedal car, choose **Transmission → 6MT (clutch pedal)** before starting. This uses the established fresh stopped-speed check, not automatic gear detection. Only the [two eligible firmware profiles](COMPATIBILITY.md#clutch-pedal-six-speed-6mt) can report raw B4, for the first five minutes. The raw code is not a measured gear. This recording choice neither enables the beta nor records its tentative label.
+V10 checks for a fresh factory speed of exactly zero at both start prompts and during review and export. **Automatic / not sure** also needs independent factory Park. For a clutch-pedal car, choose **Transmission → 6MT (clutch pedal)** before starting. Evidence of an automatic transmission blocks that choice and stops an active 6MT capture. Only the [two eligible firmware profiles](COMPATIBILITY.md#clutch-pedal-six-speed-6mt) can report raw B4, for the first five minutes. The raw code is not a measured gear. This recording choice neither enables the beta nor records its tentative label.
 
 </details>
 
@@ -249,7 +327,7 @@ For a clutch-pedal car, choose **Transmission → 6MT (clutch pedal)** before st
 <details>
 <summary>What you can see and why ECU learning status is unavailable</summary>
 
-The monitor is read-only. For a baseline report, use **Settings → Logs → Advanced Logs V9** or the shortcut in the monitor. Pick optional refuel, mode and factory/tuned notes if useful. These are your notes, not sensor data. Drive normally; no pulls or special shift sequence. See the [baseline steps](COMPATIBILITY.md#collect-an-octane-baseline).
+The monitor is read-only. For a baseline report, use **Settings → Logs → Advanced Logs V10** or the shortcut in the monitor. Pick optional refuel, mode and factory/tuned notes if useful. These are your notes, not sensor data. Drive normally; no pulls or special shift sequence. See the [baseline steps](COMPATIBILITY.md#collect-an-octane-baseline).
 
 **Settings → RPM & Shift → Octane Learning monitor** shows cached speed, RPM, estimated boost and raw pedal separately from the ECU learning status. The optional Street tile still shows **— / Source unverified** and opens the monitor. Add it with **Settings → Customization → Gauges & Layout → Octane Learning (preview)**, or choose **Empty** or **Reset layout** to remove it. The stock reference lists learned knock factor, requested boost, and timing/knock correction as unavailable. The monitor does not infer ECU state or fuel grade; it does not start or reset learning.
 
@@ -263,7 +341,7 @@ NEMESIS uses `os=any` and `models=any` for this installer. That removes two inst
 
 ## Inspect the source
 
-The [Android app](ndash/src/main/) and [optional settings companion](radio/) are public under [GPL-3.0-only](LICENSE). The factory [speed and telemetry reader](ndash/src/main/java/one/ndash/FactoryTelemetryFeed.java) uses read-only getters, the [optional battery reader](ndash/src/main/java/one/ndash/BcmChargeReader.java) checks for a charge estimate, and the [N Mode feed](ndash/src/main/java/one/ndash/FactoryNModeFeed.java) listens for factory readings when available. NDash does not send vehicle control commands. The [Android manifest](ndash/src/main/AndroidManifest.xml) requests no permissions, and the [NEMESIS descriptor](ndash/packaging/NEMESIS.data) installs only the APK, with no service or install hooks.
+The [Android app](ndash/src/main/) and [optional settings companion](radio/) are public under [GPL-3.0-only](LICENSE). The factory [speed and telemetry reader](ndash/src/main/java/one/ndash/FactoryTelemetryFeed.java) uses read-only getters, the [optional battery reader](ndash/src/main/java/one/ndash/BcmChargeReader.java) checks for a charge estimate, and the [N Mode feed](ndash/src/main/java/one/ndash/FactoryNModeFeed.java) listens for factory readings when available. NDash does not send vehicle control commands. The [Android manifest](ndash/src/main/AndroidManifest.xml) declares INTERNET for local TCP and explicit HTTPS catalogue reads, BLUETOOTH for optional paired serial access, and ACCESS_NETWORK_STATE for the Wi-Fi check. Community fetches public designs only on request, without a Studio login. No readings, logs or profiles are uploaded. As with any HTTPS request, the service can see the requesting IP address. The [NEMESIS descriptor](ndash/packaging/NEMESIS.data) installs only the APK, with no service or install hooks.
 
 The [build and verification guide](BUILDING.md) shows how to rebuild this version without a signing key and compare it with the matching signed APK. The private signing key, vehicle logs, and Hyundai binaries are not in the source. Use an original signed installer, not a local unsigned build, to update an existing install.
 

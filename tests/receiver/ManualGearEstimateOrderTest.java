@@ -108,7 +108,78 @@ final class ManualGearEstimateOrderTest {
         require("2?".equals(feed.manualGear(lastRpm + 499)) && EMPTY.equals(feed.manualGear(lastRpm + 500)),
                 "duplicate RPM cannot renew original paired deadline");
     }
-    public static void main(String[] args) {
+    // The listener has already timestamped the first callback when the second wins the Session lock.
+    private static void overtaken(boolean known, boolean conflict, boolean repoll) throws Exception {
+        feed.setManualGearEnabled(false);
+        android.os.Build.PRODUCT = known ? "wp_daudioplus_cn7npe_us" : "synthetic-unlisted";
+        android.os.Build.VERSION.INCREMENTAL = known ? "eng.vmadmin.20260507.105519" : "synthetic-unlisted";
+        fresh();
+        if (known) feed.setManualFallbackEnabled(true);
+        for (int i = 0; i < 4; i++) {
+            int at = 20 + i * 240;
+            rpm(at,(40 + i) * 65);
+            speed(at,at,40 + i,0); // Known layouts require a clear selector, not a missing one.
+        }
+        require("2?".equals(feed.manualGear(ms)),"stock second before overtaking: " + feed.manualReading(ms).reason);
+        java.util.concurrent.FutureTask<Void> earlier = new java.util.concurrent.FutureTask<>(() -> {
+            rpm(750,conflict ? 3600 : 2790);
+            return null;
+        });
+        synchronized (session()) {
+            Thread worker = new Thread(earlier);
+            worker.start(); awaitBlocked(worker);
+            require(ms == base + 750,"first power callback must reach Session");
+            rpm(760,2795);
+            if (repoll) speed(765,765,43,0);
+        }
+        earlier.get(3,java.util.concurrent.TimeUnit.SECONDS);
+        require(feed.readings(ms).get(Metric.RPM) == 2795,"overtaken receipt rewound live RPM");
+        String displayed = feed.manualGear(ms);
+        require((conflict ? EMPTY : "2?").equals(displayed), "overtaken RPM: known=" + known
+                + " conflict=" + conflict + " repoll=" + repoll + " got=" + displayed);
+        if (!repoll) require(EMPTY.equals(feed.manualGear(base + 1240)),"late RPM renewed paired deadline");
+    }
+    // The poll was observed before the blocked callback, but delivered after its speed snapshot.
+    private static void delayedPoll(boolean known, boolean conflict, String order) throws Exception {
+        feed.setManualGearEnabled(false);
+        android.os.Build.PRODUCT = known ? "wp_daudioplus_cn7npe_us" : "synthetic-unlisted";
+        android.os.Build.VERSION.INCREMENTAL = known ? "eng.vmadmin.20260507.105519" : "synthetic-unlisted";
+        fresh();
+        if (known) feed.setManualFallbackEnabled(true);
+        for (int i = 0; i < 4; i++) {
+            int at = 20 + 240 * i;
+            rpm(at, (40 + i) * 65);
+            speed(at, at, 40 + i, 0);
+        }
+        require("2?".equals(feed.manualGear(ms)), "second must be visible before delayed poll");
+        boolean later = "lag-then-pair".equals(order);
+        boolean tooOld = "lag-outside".equals(order);
+        java.util.concurrent.FutureTask<Void> earlier = new java.util.concurrent.FutureTask<>(() -> {
+            rpm(900, conflict ? 3600 : 2790);
+            return null;
+        });
+        synchronized (session()) {
+            Thread worker = new Thread(earlier);
+            worker.start(); awaitBlocked(worker);
+            require(ms == base + 900, "delayed RPM must already have its receipt timestamp");
+            // Reuse the 740 ms RPM. 749 is outside the blocked RPM's 150 ms window; 750 is inside.
+            speed(tooOld ? 749 : "lag-boundary".equals(order) ? 750 : 880, 905, 43, 0);
+            rpm(910, 2795);
+            if (later) speed(1060, 1060, 43, 0); // The middle poll is now neither endpoint.
+            require("2?".equals(feed.manualGear(ms)), "newer compatible observations must not drop the run");
+        }
+        earlier.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        require(feed.readings(ms).get(Metric.RPM) == 2795 && feed.lastValidAt(Metric.RPM) == base + 910,
+                "delayed RPM changed the newest tach reading or its age");
+        boolean veto = conflict && !tooOld;
+        String value = feed.manualGear(ms);
+        require((veto ? EMPTY : "2?").equals(value), "delayed poll: " + order + " known=" + known
+                + " conflict=" + conflict + " got=" + value);
+        long deadline = base + (later ? 1410 : 1240);
+        if (!veto) require("2?".equals(feed.manualGear(deadline - 1)), "compatible pair expired early");
+        require(EMPTY.equals(feed.manualGear(deadline)), "delayed poll renewed a paired deadline");
+    }
+    public static void main(String[] args) throws Exception {
         android.os.Build.PRODUCT = "synthetic-unlisted";
         android.os.Build.VERSION.INCREMENTAL = "synthetic-unlisted";
         try {
@@ -116,6 +187,17 @@ final class ManualGearEstimateOrderTest {
             if (args.length == 0 || "dct".equals(args[0])) dctWithoutDrive();
             if (args.length == 0 || "range".equals(args[0])) rangeFence();
             if (args.length == 0 || "rpm".equals(args[0])) contradictLatestSpeed();
+            for (boolean known : new boolean[]{false,true}) for (boolean conflict : new boolean[]{false,true})
+                for (boolean repoll : new boolean[]{false,true}) {
+                    String id = (known ? "known" : "unknown") + (conflict ? "-conflict" : "-control")
+                            + (repoll ? "-repoll" : "-same");
+                    if (args.length == 0 || id.equals(args[0])) overtaken(known,conflict,repoll);
+                }
+            for (boolean known : new boolean[]{false,true}) for (boolean conflict : new boolean[]{false,true})
+                for (String order : new String[]{"lag", "lag-then-pair", "lag-boundary", "lag-outside"}) {
+                    String id = (known ? "known" : "unknown") + (conflict ? "-conflict-" : "-control-") + order;
+                    if (args.length == 0 || id.equals(args[0])) delayedPoll(known, conflict, order);
+                }
         } finally {
             feed.setManualGearEnabled(false); feed.stop(); android.os.Handler.drain();
         }

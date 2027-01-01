@@ -26,13 +26,16 @@ def verify(raw):
     assert meta["os"] == "any", "Use NEMESIS's literal os=any"
     assert meta["models"] == "any", "Use NEMESIS's literal models=any"
     assert meta["id"] == APP and meta["type"] == "application" and meta["name"] == "NDash", "Expected regular NDash installer"
-    assert meta["package-version"] == "0.4.12", "Distinguish this update from its previous installable version"
-    assert meta["changelog"] == "Build 49: Opt-in 6MT estimate without a firmware allowlist"
-    assert all(s in meta["detailed-desc"] for s in ("Shift Lab", "Garage", "My Dash 2.0", "Share a Look", "Advanced Logs V9"))
+    assert meta["package-version"] == "1.0.0", "Distinguish this update from its previous installable version"
+    assert meta["changelog"] == "Build 63: USB backups, refreshed setup and Change Logs"
+    assert all(s in meta["detailed-desc"] for s in ("Shift Lab", "Garage", "My Dash 2.0", "Share a Look", "Advanced Logs V10"))
     for key, limit in {"short-desc": 64, "changelog": 64, "detailed-desc": 256}.items():
         assert 0 < len(meta[key].encode("ascii")) <= limit, f"Invalid NEMESIS {key} length"
     assert meta["depends"] == "!one.ndash.striptrial", "Preserve the retired strip conflict check"
-    assert set(descriptor.sections()) == {"nemesis", "app.0"}, "The package must remain app-only"
+    keys = ["display_v1"] + [f"dash2_{i}" for i in range(13)]
+    assert set(descriptor.sections()) == {"nemesis", "app.0"} | {f"setting.{i}" for i in range(len(keys))}, "Only the app and a single atomic group of 14 values"
+    for i, key in enumerate(keys):
+        assert dict(descriptor[f"setting.{i}"]) == {"key": key, "type": "hidden"}, "Empty-by-default dashboard keys only, no hooks"
     assert dict(descriptor["app.0"]) == {
         "kind": "apk", "path": "app/NDash.apk", "package": APP, "component": APP + "/.NDashActivity",
     }
@@ -53,8 +56,13 @@ if __name__ == "__main__":
         assert len(sys.argv) == 1, "Usage: test_package_compat.py [inner-nemesis-package.zip]"
         manifest = ElementTree.parse(PACKAGING.parent / "src/main/AndroidManifest.xml").getroot()
         android = "{http://schemas.android.com/apk/res/android}"
-        assert manifest.get(android + "versionCode") == "49", "Expected Android build 49"
-        assert manifest.get(android + "versionName") == "0.4.12", "Expected NDash 0.4.12"
+        assert sorted(p.get(android + "name") for p in manifest.findall("uses-permission")) == [
+            "android.permission.ACCESS_NETWORK_STATE", "android.permission.BLUETOOTH",
+            "android.permission.INTERNET"], "Only adapter transports and the Wi-Fi state check for Community"
+        assert any(t.get(android + "name") == "android.hardware.bluetooth" and t.get(android + "required") == "false"
+                   for t in manifest.findall("uses-feature")), "Bluetooth must not become a device requirement"
+        assert manifest.get(android + "versionCode") == "63", "Expected Android build 63"
+        assert manifest.get(android + "versionName") == "1.0.0", "Expected NDash 1.0.0"
         verify((PACKAGING / "NEMESIS.data").read_bytes())
         verify_icon((PACKAGING / FAVICON).read_bytes())
     print("PASS: app-only NEMESIS descriptor 1.2, valid embedded Store icon, unchanged filters and dependency conflict.")

@@ -22,12 +22,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class DashStyle {
+    interface ActionOwner { boolean accepts(View source); }
+
     static final Typeface DIGITS = Typeface.create("sans-serif", Typeface.BOLD);
     static final Typeface LABEL = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
     static final Typeface TITLE = Typeface.create("sans-serif-condensed", Typeface.BOLD);
 
     private final Context context;
+    private final ActionOwner owner;
     final DashboardPalette theme;
+    final InstrumentStyle instruments;
+    final int steeringDirection;
+    final boolean styledFaces, compact;
     final ShiftLab shiftLab;
     final float redline;
     private final float density;
@@ -50,6 +56,27 @@ final class DashStyle {
     }
 
     DashStyle(Context context, DashboardPalette theme, int redlineRpm, ShiftLab shiftLab, boolean settingsControls) {
+        this(context, theme, redlineRpm, shiftLab, settingsControls, InstrumentStyle.CLASSIC, false);
+    }
+
+    DashStyle(Context context, DashboardPalette theme, int redlineRpm, ShiftLab shiftLab, boolean settingsControls,
+              InstrumentStyle instruments, boolean styledFaces) {
+        this(context, theme, redlineRpm, shiftLab, settingsControls, instruments, styledFaces, 0);
+    }
+
+    DashStyle(Context context, DashboardPalette theme, int redlineRpm, ShiftLab shiftLab, boolean settingsControls,
+              InstrumentStyle instruments, boolean styledFaces, int steeringDirection) {
+        this(context, theme, redlineRpm, shiftLab, settingsControls, instruments, styledFaces, steeringDirection, null);
+    }
+
+    DashStyle(Context context, DashboardPalette theme, int redlineRpm, ShiftLab shiftLab, boolean settingsControls,
+              InstrumentStyle instruments, boolean styledFaces, int steeringDirection, ActionOwner owner) {
+        this.owner = owner;
+        this.instruments = instruments;
+        this.steeringDirection = SteeringVisual.directionOrUnset(steeringDirection);
+        this.styledFaces = styledFaces && instruments != InstrumentStyle.CLASSIC;
+        android.content.res.Configuration size = context.getResources().getConfiguration();
+        compact = size.screenWidthDp < 900 || size.screenHeightDp < 420;
         this.settingsControls = settingsControls;
         this.context = context;
         this.theme = theme;
@@ -58,6 +85,12 @@ final class DashStyle {
         nMode = !theme.custom && theme.preset == DashboardTheme.N_MODE_INSPIRED;
         density = context.getResources().getDisplayMetrics().density;
     }
+
+    DashStyle header(DashboardPalette colors, int redlineRpm) {
+        return new DashStyle(context, colors, redlineRpm, null, false, InstrumentStyle.CLASSIC, false, 0, owner);
+    }
+
+    boolean useInstrumentPanel() { return compact || instruments != InstrumentStyle.CLASSIC; }
 
     boolean lightChrome() { return theme.custom ? theme.text == 0xff000000 : theme.preset == DashboardTheme.ARCTIC; }
     int redGuide() {
@@ -85,6 +118,14 @@ final class DashStyle {
         return view;
     }
 
+    TextView fitted(String value, int size, int ink) {
+        FittedDigits text = new FittedDigits(context, size, ink);
+        text.setGravity(Gravity.CENTER);
+        text.setTypeface(TITLE);
+        text.setText(value);
+        return text;
+    }
+
     TextView number(String value, float size, int color) {
         TextView text = label(value, size, color);
         text.setTypeface(DIGITS);
@@ -97,7 +138,6 @@ final class DashStyle {
         button.setText(value);
         button.setAllCaps(false);
         button.setTextSize(settingsControls ? 17 : 15);
-        button.setTextColor(theme.text);
         button.setTypeface(TITLE);
         button.setPadding(dp(14), 0, dp(14), 0);
         button.setMinimumWidth(dp(48));
@@ -106,9 +146,21 @@ final class DashStyle {
         button.setMinimumHeight(height);
         button.setMinHeight(height);
         button.setGravity(Gravity.CENTER);
-        button.setBackground(selectable());
-        button.setOnClickListener(listener);
+        buttonColors(button);
+        listen(button, listener);
         return button;
+    }
+
+    // A posted click can reach its listener after removal. Check the actual target at
+    // delivery, including non-button cards. Standalone views keep their own listeners.
+    void listen(View target, View.OnClickListener listener) {
+        if (owner == null || listener == null) {
+            target.setOnClickListener(listener);
+            return;
+        }
+        target.setOnClickListener(v -> {
+            if (v == target && v.isClickable() && owner.accepts(v)) listener.onClick(v);
+        });
     }
 
     LinearLayout row() {
@@ -134,7 +186,7 @@ final class DashStyle {
     void action(View view, View.OnClickListener onClick) {
         view.setBackground(selectable());
         view.setFocusable(true);
-        view.setOnClickListener(onClick);
+        listen(view, onClick);
     }
 
     void below(LinearLayout parent, View view, int gap, int height) {
@@ -223,6 +275,11 @@ final class DashStyle {
         band.getPaint().setColor(color);
         band.getPaint().setAntiAlias(true);
         return band;
+    }
+
+    void buttonColors(Button button) {
+        button.setTextColor(theme.text);
+        button.setBackground(selectable());
     }
 
     private StateListDrawable selectable() {

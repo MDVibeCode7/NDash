@@ -19,7 +19,12 @@ options = method(app, '    private void showPerformanceSettings(')
 assert '6MT gear (beta)' in options and 'changeManualGear()' in options, 'missing RPM & Shift opt-in'
 assert 'engine.setManualGearEnabled(preferences.getBoolean(manualGearPreferenceKey(), false));' in app
 present = method(app, '    private void present()')
-assert 'engine.manualGear(now)' in present
+assert 'engine.manualReading(now)' in present
+assert 'manual.label' in present and 'manual.estimated' in present
+assert '!FactoryNModeFeed.manualGearNativeProfile()' not in present, 'the firmware is not the displayed source'
+assert 'engine.setManualFallbackEnabled(' in app and 'preferences.getBoolean(MANUAL_GEAR_FALLBACK, false)' in app
+assert 'myDashView.show(myDashData, manualGear, manualEstimated)' in present
+assert '!creatorView.my ? engine.manualGear' not in present and '!previewArt.my ? engine.manualGear' not in present
 assert 'token.display(now, selector, preview,' in present
 for view, kind in [('live', 'Live'), ('track', 'Track')]:
     line = next(line for line in present.splitlines() if view + '.show(values,' in line)
@@ -54,7 +59,8 @@ class ManualUi {
         factorySpeedAt = gearSpeedAt = ms;
     }
     void toast(String text) {} void render() {}
-    static final class LinearLayout { Button manualGear; }
+    static final class LinearLayout { Button manualGear, fallback; }
+    void addManualStatus(LinearLayout body) {}
     interface Click { void click(Button view); }
     static final class Button {
         final String text;
@@ -68,6 +74,9 @@ class ManualUi {
     Button settingsButton(String text, Click click) { return new Button(text, click); }
     Button layoutChoice(String text, String note, Runnable select) { return settingsButton(text, v -> select.run()); }
     void below(LinearLayout body, Button button, int margin, int height) {
+        if (button.text.startsWith("6MT estimate fallback")) {
+            require(body.fallback == null, "one fallback row"); body.fallback = button; return;
+        }
         if (!button.text.startsWith("6MT gear (beta)")) return;
         require(body.manualGear == null, "one 6MT gear row");
         body.manualGear = button;
@@ -79,12 +88,14 @@ class ManualUi {
     void move(Page target) { page = target; }
     void openWarmup(Page back) {}
     void openOctaneLog(Page back) {}
-    static final String MANUAL_GEAR = "beta", MANUAL_GEAR_ESTIMATE = "estimate";
+    static final String MANUAL_GEAR = "beta", MANUAL_GEAR_ESTIMATE = "estimate", MANUAL_GEAR_FALLBACK = "fallback";
     boolean saved;
     String savedKey;
     int preferenceWrites;
     final ManualUi preferences = this;
     ManualUi edit() { return this; }
+    boolean clearedFallback;
+    ManualUi remove(String key) { require(MANUAL_GEAR_FALLBACK.equals(key), "remove only the opted-in fallback"); clearedFallback = true; return this; }
     ManualUi putBoolean(String key, boolean on) { savedKey = key; saved = on; preferenceWrites++; return this; }
     void apply() {}
     interface Tap { void tap(Window w, int which); }
@@ -116,7 +127,7 @@ class ManualUi {
     void setClickable(boolean enabled) { clickable = enabled; }
     ConfirmedDctSelector.Readout shown;
     Sample preview = Sample.OFF, shownPreview;
-''' + options + method(app, '    private long currentManualStoppedAt(') + method(app, '    private void changeManualGear()') + method(app, '    private void saveManualGear(') + method(app, '    private static String manualGearPreferenceKey(') + method(tile, '    void show(') + '''
+''' + options + method(app, '    private long currentManualStoppedAt(') + method(app, '    private void changeManualGear()') + method(app, '    private void changeManualFallback(') + method(app, '    private void confirmManualGear(') + method(app, '    private void saveManualFallback(') + method(app, '    private void saveManualGear(') + method(app, '    private static String manualGearPreferenceKey(') + method(tile, '    void show(') + '''
     void show(ConfirmedDctSelector.Readout reading, String manualGear) {
         show(reading, manualGear, !FactoryNModeFeed.manualGearNativeProfile());
     }
@@ -126,7 +137,34 @@ class ManualUi {
         require(body.manualGear != null, "6MT gear row must be visible even on unknown firmware");
         return body.manualGear;
     }
+    Button fallback() { LinearLayout body = new LinearLayout(); showPerformanceSettings(body); return body.fallback; }
+    void checkFallback() {
+        require(fallback() == null, "master off cannot enable fallback");
+        speed(0); manualGearRow().press(); dialog.confirm(); dialog = null;
+        require(engine.manualGearEnabled() && !engine.manualFallbackEnabled(), "native consent only");
+        Button row = fallback(); require(row != null && row.text.endsWith("Off"), "default-off estimate on known profile");
+        speed(10); row.press(); require(dialog == null, "no moving confirmation");
+        speed(0); row.press(); Window old = dialog;
+        require(old.message.contains("245/35R19") && old.message.contains("not a gear sensor"), "separate estimate consent");
+        row.press(); old.confirm(); require(preferenceWrites == 1, "superseded fallback dialog");
+        stoppedGeneration++; dialog.confirm(); require(preferenceWrites == 1, "interrupted factory stop");
+        row.press(); ms += 500; dialog.confirm(); require(preferenceWrites == 1, "expired factory stop");
+        speed(0); row.press(); foreground = false; dialog.confirm(); foreground = true;
+        require(preferenceWrites == 1, "backgrounded");
+        row.press(); settingsGroup = SettingsGroup.GENERAL; dialog.confirm(); settingsGroup = SettingsGroup.SHIFT;
+        require(preferenceWrites == 1, "left settings");
+        row.press(); dialog.confirm();
+        require(engine.manualFallbackEnabled() && saved && MANUAL_GEAR_FALLBACK.equals(savedKey)
+                && preferenceWrites == 2 && !reports.active(), "fallback on, no recording");
+        fallback().press(); require(engine.manualGearEnabled() && !engine.manualFallbackEnabled() && !saved, "native only again");
+        fallback().press(); dialog.confirm(); require(engine.manualFallbackEnabled(), "reconfirmed");
+        manualGearRow().press();
+        require(clearedFallback && !engine.manualGearEnabled() && !engine.manualFallbackEnabled() && fallback() == null,
+                "disabling 6MT also withdraws fallback consent");
+        row.press(); require(!dialog.showing, "stale row cannot re-enable");
+    }
     void checkEstimateOptIn() {
+        require(fallback() == null, "unknown firmware only needs one direct estimate consent");
         Button row = manualGearRow();
         require(row.text.endsWith("Off") && !engine.manualGearEnabled(), "any firmware still starts opted out");
         row.press(); require(dialog == null, "missing stopped speed cannot enable estimate");
@@ -208,8 +246,9 @@ class ManualUi {
         }
         android.os.Build.PRODUCT = "wp_daudioplus_cn7npe_us";
         android.os.Build.VERSION.INCREMENTAL = "eng.vmadmin.20260903.174430";
-        begin(); new ManualUi().check(); feed.close(); android.os.Handler.drain();
-        System.out.println("PASS: stopped opt-in on any firmware, separate estimate preference and qualifier, native beta, ordinary/DCT fallback, no capture");
+        begin(); new ManualUi().check();
+        begin(); new ManualUi().checkFallback(); feed.close(); android.os.Handler.drain();
+        System.out.println("PASS: stopped opt-in on any firmware, separate estimate preference and qualifier, native beta, separate known-profile fallback, ordinary/DCT priority, no capture");
     }
 }
 '''

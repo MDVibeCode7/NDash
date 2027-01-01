@@ -18,6 +18,8 @@ final class MyDashData {
     private static final int STEP = PerformanceHistory.SAMPLE_INTERVAL_MS;
     private static final float MISSING = Float.NaN;
     private final DashboardUnits units;
+    // Separate from the shared Street/Track highs. Reset with the rest of My Dash, including while hidden.
+    final Timeline.Peaks pagePeaks = new Timeline.Peaks();
     private final float[] values = new float[GAUGES.length];
     private final float[] highs = new float[GAUGES.length], lows = new float[GAUGES.length];
     private final float[][] trace = new float[SAMPLES][GAUGES.length];
@@ -25,6 +27,8 @@ final class MyDashData {
     private final Unit[] displayed = new Unit[GAUGES.length];
     private long lastSample = -1, revision;
     private int next, count;
+    private boolean boostEstimated, boostLowEstimated, boostHighEstimated;
+    private int boostTraceRemaining;
 
     MyDashData(DashboardUnits units) {
         this.units = units;
@@ -41,9 +45,14 @@ final class MyDashData {
     // Supplied Frame contains fresh values only. A stale HSCAN round is stripped by the caller
     // independently of temperatures, the power callback and the two G axes.
     void update(Frame fresh, TemperatureSamples temperatures, long now, Readout selector) {
+        update(fresh, temperatures, now, selector, false);
+    }
+
+    void update(Frame fresh, TemperatureSamples temperatures, long now, Readout selector, boolean estimatedBoost) {
         if (fresh == null) fresh = PerformanceTelemetry.vehicleUnavailable();
+        pagePeaks.add(now, fresh);
         boolean sample = lastSample < 0 || now - lastSample >= STEP;
-        if (sample && lastSample >= 0 && now - lastSample > 3L * STEP) next = count = 0;
+        if (sample && lastSample >= 0 && now - lastSample > 3L * STEP) next = count = boostTraceRemaining = 0;
         for (Gauge g : GAUGES) {
             int i = g.ordinal();
             Unit u = selectedUnit(g);
@@ -51,10 +60,19 @@ final class MyDashData {
             if (g.saved()) continue;
             float x = freshValue(g, fresh, selector);
             if (Float.isInfinite(x)) x = MISSING;
+            if (g == Gauge.BOOST) boostEstimated = estimatedBoost && !Float.isNaN(x);
             if (sample && g.numeric()) trace[next][i] = x;
             if (g.numeric() && !Float.isNaN(x)) {
-                if (Float.isNaN(lows[i]) || x < lows[i]) { lows[i] = x; revision++; }
-                if (Float.isNaN(highs[i]) || x > highs[i]) { highs[i] = x; revision++; }
+                if (Float.isNaN(lows[i]) || x < lows[i]) {
+                    lows[i] = x;
+                    if (g == Gauge.BOOST) boostLowEstimated = boostEstimated;
+                    revision++;
+                }
+                if (Float.isNaN(highs[i]) || x > highs[i]) {
+                    highs[i] = x;
+                    if (g == Gauge.BOOST) boostHighEstimated = boostEstimated;
+                    revision++;
+                }
             }
             // LAST is a display substitution, never a peak, temperature difference or history point.
             held[i] = false;
@@ -68,6 +86,8 @@ final class MyDashData {
             values[i] = x;
         }
         if (sample) {
+            // The newest estimated point leaves the ring after SAMPLES more writes, including gaps.
+            boostTraceRemaining = boostEstimated ? SAMPLES : Math.max(0, boostTraceRemaining - 1);
             next = (next + 1) % SAMPLES;
             count = Math.min(count + 1, SAMPLES);
             lastSample = now;
@@ -136,6 +156,10 @@ final class MyDashData {
     boolean held(Gauge g) { return held[g.ordinal()]; }
     float low(Gauge g) { return lows[g.ordinal()]; }
     float high(Gauge g) { return highs[g.ordinal()]; }
+    boolean boostEstimated() { return boostEstimated; }
+    boolean boostLowEstimated() { return boostLowEstimated; }
+    boolean boostHighEstimated() { return boostHighEstimated; }
+    boolean boostTraceHasEstimates() { return boostTraceRemaining > 0; }
     int count() { return count; }
     long revision() { return revision; }
     float history(Gauge g, int index) {
@@ -146,15 +170,18 @@ final class MyDashData {
     void disconnect() {
         for (Gauge g : GAUGES) if (!g.saved()) values[g.ordinal()] = MISSING;
         Arrays.fill(held, false);
-        next = count = 0;
+        boostEstimated = false;
+        next = count = boostTraceRemaining = 0;
         lastSample = -1;
         revision++;
     }
 
     // A My Dash reset must not change Street, Track, live review or any saved file.
     void clearPeaks() {
+        pagePeaks.clear();
         Arrays.fill(lows, MISSING);
         Arrays.fill(highs, MISSING);
+        boostLowEstimated = boostHighEstimated = false;
         revision++;
     }
 

@@ -178,12 +178,13 @@ final class LookSharePanel extends LinearLayout {
         usbChooser = new AlertDialog.Builder(new ContextThemeWrapper(getContext(), theme))
                 .setTitle("Choose a USB preset")
                 .setItems(labels, (window, which) -> {
-                    if (usbChooser != window) return;
+                    if (usbChooser == null || usbChooser != window || !usbChooser.isShowing()) return;
                     closeUsbChooser();
                     if (allowUsb()) usb.open(this, sources.get(which));
                 }).setNegativeButton("Cancel", null).create();
         usbChooser.setOnDismissListener(window -> { if (usbChooser == window) usbChooser = null; });
         usbChooser.show();
+        ThemeControls.dialog(usbChooser, style);
         statusText("Choose a file to preview. Nothing has been applied.");
     }
 

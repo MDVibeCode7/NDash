@@ -6,5 +6,8 @@ public class NModeListener {
     public void onGForceDataReceived(byte[] packet) {}
     public void onOilCoolantTemperature(byte[] packet) {}
     public void onNAddInfoReceived(byte[] packet) {}
+    public void onSpeedTempUnitTempReceived(byte[] packet) {}
+    public void onNModeZeroSpeedChanged(byte[] packet) {}
+    public void onNewMyDriveModeReceived(byte[] packet) {}
     public void onIndividualDriveModeChanged(DriveMode mode) {}
 }

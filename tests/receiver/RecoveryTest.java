@@ -333,13 +333,13 @@ public class RecoveryTest {
 
     private static final String PRODUCT = "wp_daudioplus_cn7npe_ca", BUILD = "eng.vmadmin.20260507.105519";
 
-    private static Object session() throws Exception {
+    static Object session() throws Exception {
         java.lang.reflect.Field field = FactoryNModeFeed.class.getDeclaredField("session");
         field.setAccessible(true);
         return field.get(feed);
     }
 
-    private static FutureTask<Void> queueSelector(byte[] packet) {
+    static FutureTask<Void> queueSelector(byte[] packet) {
         NModeListener source = current;
         FutureTask<Void> pending = new FutureTask<>(() -> source.onNAddInfoReceived(packet), null);
         Thread worker = new Thread(pending);
@@ -1615,7 +1615,7 @@ public class RecoveryTest {
     private static String estimateReport(boolean enabled) {
         begin(); feed.setManualGearEnabled(enabled);
         AdvancedLog log = reports.startAdvanced(OctaneEvidence.Phase.UNMARKED,
-                OctaneEvidence.CalibrationNote.UNKNOWN, "unlisted", "same-inputs", ms, "one.ndash", 49);
+                OctaneEvidence.CalibrationNote.UNKNOWN, "unlisted", "same-inputs", ms, "one.ndash", 50);
         require(log != null, "reports still require their own explicit start");
         for (int i = 0; i < 5; i++) {
             float speed = 40 + i;
@@ -1628,7 +1628,7 @@ public class RecoveryTest {
                 "different live outputs in report comparison controls");
         reports.stop(ms + 1, GearFeedback.End.USER);
         String text = reports.text();
-        require(GearReportStore.complete(text) && text.contains("\napp_build=49\n"), "complete V9 output");
+        require(GearReportStore.complete(text) && text.contains("\napp_build=50\n"), "complete V9 output");
         reports.discard();
         return text;
     }

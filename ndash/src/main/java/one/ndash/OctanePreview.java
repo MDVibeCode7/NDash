@@ -13,15 +13,27 @@ import one.ndash.PerformanceTelemetry.Unit;
 final class OctanePreview {
     private static final String NAME = DashboardLayout.Tile.OCTANE_LEARNING.label;
     private static final String REASON = "Source unverified";
+    private static final String DESCRIPTION = NAME + " unavailable. " + REASON + ". Open monitor.";
 
     private OctanePreview() {}
+
+    // Short instrument cells have room for two fitted lines, not three wrap-content rows.
+    static View fittedTile(DashStyle style, View.OnClickListener open) {
+        LinearLayout tile = style.column();
+        style.action(tile, open);
+        tile.setContentDescription(DESCRIPTION);
+        tile.setPadding(style.dp(2), 0, style.dp(2), 0);
+        style.fill(tile, style.fitted(NAME, 14, style.theme.text));
+        style.fill(tile, style.fitted(PerformanceTelemetry.UNAVAILABLE + "  " + REASON, 12, style.theme.dim));
+        return tile;
+    }
 
     static View tile(DashStyle style, View.OnClickListener open) {
         LinearLayout tile = style.panel(0);
         tile.setPadding(style.dp(8), style.dp(2), style.dp(8), style.dp(2));
         tile.setGravity(Gravity.CENTER_VERTICAL);
         style.action(tile, open);
-        tile.setContentDescription(NAME + " unavailable. " + REASON + ". Open monitor.");
+        tile.setContentDescription(DESCRIPTION);
         style.below(tile, style.title(NAME, 14), 0, -2);
         style.below(tile, style.number("—", 20, style.theme.text), 1, -2);
         style.below(tile, style.label(REASON, 12, style.theme.dim), 1, -2);

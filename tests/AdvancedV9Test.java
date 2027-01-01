@@ -14,7 +14,7 @@ import static one.ndash.NDashSettingsTest.require;
 public final class AdvancedV9Test {
     private static AdvancedLog begin(GearFeedback recorder) {
         return recorder.startAdvanced(OctaneEvidence.Phase.UNMARKED, OctaneEvidence.CalibrationNote.UNKNOWN,
-                "other", "test", 100, "one.ndash", 49);
+                "other", "test", 100, "one.ndash", 63);
     }
 
     private static void reject(String report, String from, String to) {
@@ -28,8 +28,8 @@ public final class AdvancedV9Test {
         begin(recorder);
         recorder.stop(101, GearFeedback.End.BACKGROUND);
         String text = recorder.text();
-        require(text.startsWith("NDash Advanced Log v9\napp_version=0.4.12\napp_package=one.ndash\napp_build=49\n")
-                && text.endsWith("# end advanced v9\n"), "V9 0.4.12 build 49 markers");
+        require(text.startsWith("NDash Advanced Log v9\napp_version=1.0.0\napp_package=one.ndash\napp_build=63\n")
+                && text.endsWith("# end advanced v9\n"), "V9 1.0.0 build 63 markers");
         require(AdvancedLog.isV9(text) && !AdvancedLog.isV8(text) && GearReportStore.complete(text)
                 && AdvancedLog.summary(text).contains("V9") && AdvancedLog.summary(text).contains("Deep discovery"),
                 "current schema is not V8, but keeps V8 metadata");

@@ -15,7 +15,7 @@ import one.ndash.PerformanceTelemetry.Frame;
 import one.ndash.PerformanceTelemetry.Metric;
 import one.ndash.PerformanceTelemetry.Unit;
 
-/** One instrument panel on Gen5W; it stacks into a vertical scroll on narrower devices. */
+/** Classic wide panel or a fitted native instrument panel. */
 final class LiveDashboard extends LinearLayout {
     interface Actions {
         void metric(Metric metric);
@@ -25,6 +25,7 @@ final class LiveDashboard extends LinearLayout {
         void openOctaneLearning();
     }
 
+    private final InstrumentPanel instruments;
     private final DashStyle style;
     private final DashboardUnits units;
     private final Actions actions;
@@ -56,6 +57,20 @@ final class LiveDashboard extends LinearLayout {
         this.units = units;
         this.actions = actions;
         this.history = history;
+        if (style.useInstrumentPanel()) {
+            instruments = new InstrumentPanel(context, style, units, history, layout, actions);
+            selector = instruments.selector;
+            addView(instruments, new LayoutParams(-1, -1));
+            wideGrid = upperTiles = lowerTiles = null;
+            baseUpperHeight = baseLowerHeight = baseGridHeight = 0;
+            largeReadouts = false;
+            tach = boost = null;
+            boostPeak = null;
+            shiftAccent = null;
+            shiftLamp = null;
+            return;
+        }
+        instruments = null;
         Configuration config = getResources().getConfiguration();
         boolean wide = config.screenWidthDp >= 900;
         boolean low = config.screenHeightDp < 433;
@@ -291,9 +306,13 @@ final class LiveDashboard extends LinearLayout {
 
     void show(Frame frame, Timeline.Peaks peaks, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
               ConfirmedDctSelector.Readout gear, String manualGear, boolean manualEstimated) {
+        selector.show(gear, manualGear, manualEstimated);
+        if (instruments != null) {
+            instruments.show(frame, peaks, temperatures, now, shift);
+            return;
+        }
         shiftLamp.show(shift);
         shiftAccent.show(shift);
-        selector.show(gear, manualGear, manualEstimated);
         for (Tile tile : tiles) {
             TemperatureSamples.Reading temp = temperatures.forMetric(tile.metric);
             if (temp == null) tile.update(tile.peak ? peaks.high(tile.metric) : frame.get(tile.metric), false);
@@ -320,6 +339,7 @@ final class LiveDashboard extends LinearLayout {
     }
 
     void updateTraces(long now) {
+        if (instruments != null) instruments.traces(now);
         for (GaugeViews.MiniTrace graph : traces) graph.update(now);
     }
 

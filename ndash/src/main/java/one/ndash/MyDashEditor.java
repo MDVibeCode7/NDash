@@ -97,11 +97,12 @@ final class MyDashEditor extends LinearLayout {
             if (park.allowed()) save.accept(draft);
         });
 
-        status = style.label("Tap a gauge to edit. Drag to move or drag its marked corner to resize. Swipe beside the grid to scroll.",
+        String hint = style.styledFaces ? "Editing saved faces. Styled faces return on the live dash. " : "";
+        status = style.label(hint + "Tap a gauge to edit. Drag to move or drag its marked corner to resize. Swipe beside the grid to scroll.",
                 15, style.theme.dim);
         status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         style.below(this, status, 0, -2);
-        canvas = new MyDashView(context, style, units, draft);
+        canvas = new MyDashView(context, style, units, draft, MyDashView.Surface.EDITOR);
         canvas.setMotionEventSplittingEnabled(false);
         canvas.enableEditor(new MyDashView.EditTouch() {
             @Override public void select(int index) {
@@ -324,7 +325,7 @@ final class MyDashEditor extends LinearLayout {
             });
             style.below(panel, style.label("Replaces this draft only. Undo restores it. Save My Dash to keep the preset.",
                     15, style.theme.dim), 6, -2);
-            MyDashView sample = new MyDashView(getContext(), style, units, next);
+            MyDashView sample = new MyDashView(getContext(), style, units, next, MyDashView.Surface.EDITOR);
             ScrollView scroll = new ScrollView(getContext());
             scroll.setFillViewport(true);
             scroll.addView(sample, new ScrollView.LayoutParams(-1, -2));
@@ -454,6 +455,7 @@ final class MyDashEditor extends LinearLayout {
             if (window == menu) { menu = null; preview = null; }
         });
         dialog.show();
+        if (dialog instanceof AlertDialog) ThemeControls.dialog((AlertDialog) dialog, style);
     }
 
     private boolean owns(DialogInterface dialog, MyDashLayout before) {

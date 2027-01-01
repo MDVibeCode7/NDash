@@ -4,10 +4,10 @@ id=one.ndash
 favicon=icon.png
 name=NDash
 type=application
-package-version=0.4.12
+package-version=1.0.0
 short-desc=Read-only performance gauges, drag timing and logs
-detailed-desc=Read-only Gen5W dashboards with My Dash 2.0, adjustable gauges and peaks, Shift Lab, Garage and Share a Look. Private Advanced Logs V9 compares motion and signal delivery. No vehicle commands or uploads. Readings vary by vehicle.
-changelog=Build 49: Opt-in 6MT estimate without a firmware allowlist
+detailed-desc=Read-only Gen5W dashboards with My Dash 2.0, Shift Lab, Garage, Share a Look and Advanced Logs V10. Factory data by default. Optional local OBD-II live readings via Wi-Fi or paired Bluetooth Classic. Availability varies by vehicle and radio. No uploads.
+changelog=Build 63: USB backups, refreshed setup and Change Logs
 os=any
 models=any
 depends=!one.ndash.striptrial
@@ -17,3 +17,59 @@ kind=apk
 path=app/NDash.apk
 package=one.ndash
 component=one.ndash/.NDashActivity
+
+[setting.0]
+key=display_v1
+type=hidden
+
+[setting.1]
+key=dash2_0
+type=hidden
+
+[setting.2]
+key=dash2_1
+type=hidden
+
+[setting.3]
+key=dash2_2
+type=hidden
+
+[setting.4]
+key=dash2_3
+type=hidden
+
+[setting.5]
+key=dash2_4
+type=hidden
+
+[setting.6]
+key=dash2_5
+type=hidden
+
+[setting.7]
+key=dash2_6
+type=hidden
+
+[setting.8]
+key=dash2_7
+type=hidden
+
+[setting.9]
+key=dash2_8
+type=hidden
+
+[setting.10]
+key=dash2_9
+type=hidden
+
+[setting.11]
+key=dash2_10
+type=hidden
+
+[setting.12]
+key=dash2_11
+type=hidden
+
+[setting.13]
+key=dash2_12
+type=hidden

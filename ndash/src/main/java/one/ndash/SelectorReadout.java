@@ -13,6 +13,8 @@ final class SelectorReadout extends LinearLayout {
     private final Rect clip = new Rect();
     private final String ordinaryCaption;
     private final DashboardPalette theme;
+    private final InstrumentArt surround;
+    private boolean paintedByPanel;
     private ConfirmedDctSelector.Readout shown;
     private String shownManual;
     private boolean shownEstimate;
@@ -22,23 +24,63 @@ final class SelectorReadout extends LinearLayout {
         super(context);
         theme = style.theme;
         setOrientation(VERTICAL);
-        int horizontal = style.dp(street ? 10 : 12), vertical = style.dp(street ? 10 : 9);
+        boolean fitted = style.useInstrumentPanel();
+        surround = style.instruments == InstrumentStyle.CLASSIC ? null : new InstrumentArt(style, null);
+        if (surround != null) setWillNotDraw(false);
+        int horizontal = style.dp(fitted ? 3 : street ? 10 : 12), vertical = style.dp(fitted ? 3 : street ? 10 : 9);
         setPadding(horizontal, vertical, horizontal, vertical);
         style.action(this, v -> graph.run());
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
-        if (street) style.below(this, style.rule(style.theme.accent), 0, 1);
-        style.below(this, style.label(street ? "GEAR" : "SELECTOR", 15, style.theme.dim), street ? 3 : 0, -2);
+        if (!fitted) {
+            if (street) style.below(this, style.rule(style.theme.accent), 0, 1);
+            style.below(this, style.label(street ? "GEAR" : "SELECTOR", 15, style.theme.dim), street ? 3 : 0, -2);
+        }
         value = new FittedDigits(context, digits, theme.selectorInk(false));
-        value.setGravity(street ? Gravity.CENTER : Gravity.START | Gravity.CENTER_VERTICAL);
+        value.setGravity(fitted || street ? Gravity.CENTER : Gravity.START | Gravity.CENTER_VERTICAL);
         style.fill(this, value);
         ordinaryCaption = street ? "Selector position" : "Position only";
-        caption = style.label(ordinaryCaption, street ? 14 : 13, style.theme.dim);
-        if (street) caption.setGravity(Gravity.CENTER);
-        style.below(this, caption, street ? 0 : 2, -2);
+        caption = fitted ? new FittedDigits(context, style.compact ? 12 : 14, style.theme.dim)
+                : style.label(ordinaryCaption, street ? 14 : 13, style.theme.dim);
+        if (fitted) {
+            caption.setText(ordinaryCaption);
+            caption.setTypeface(DashStyle.TITLE);
+            value.setTypeface(InstrumentArt.type(style.instruments));
+        }
+        if (street || fitted) caption.setGravity(Gravity.CENTER);
+        style.below(this, caption, street ? 0 : 2, fitted ? (style.compact ? 15 : 19) : -2);
         show(ConfirmedDctSelector.Readout.UNAVAILABLE, null, false);
     }
 
-    boolean valueVisible() { return fullyVisible(value, clip); }
+    @Override protected void onDraw(android.graphics.Canvas canvas) {
+        super.onDraw(canvas);
+        if (!paintedByPanel && surround != null) surround.selector(canvas, getWidth(), value.getTop() + value.getBottom());
+    }
+
+    // The full themed selector is painted in the panel coordinate space. Preserve the
+    // same qualification, graph state and spoken description as the ordinary readout.
+    void usePanelArtwork(StudioScene scene) {
+        paintedByPanel = true;
+        setBackground(null);
+        value.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        caption.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        applyTo(scene);
+    }
+
+    // Read the completed presentation, not intermediate TextView changes during show().
+    void applyTo(StudioScene scene) {
+        boolean previewOnly = shown != null && shownPreview != DctSelectorPreview.Sample.OFF
+                && (shown == ConfirmedDctSelector.Readout.UNAVAILABLE || shown != shownPreview.readout);
+        scene.selector(value.getText().toString(), caption.getText().toString(), previewOnly);
+    }
+
+    @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
+        if (!paintedByPanel) super.dispatchDraw(canvas);
+    }
+
+    boolean valueVisible() {
+        if (paintedByPanel) return fullyVisible(this, clip);
+        return fullyVisible(value, clip);
+    }
 
     // Compare extents, not origins: the centred single-line Street value scrolls internally.
     static boolean fullyVisible(View view, Rect clip) {

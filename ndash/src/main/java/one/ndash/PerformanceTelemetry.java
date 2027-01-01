@@ -12,7 +12,7 @@ final class PerformanceTelemetry {
     static final int COLD_OIL_LIMIT_C = 60;
     private static final int MIN_OIL_C = -40;
     private static final float PARK_MAX_KMH = 0.5f;
-    private static final float KPA_PER_PSI = 6.894757f;
+    static final float KPA_PER_PSI = 6.894757f;
     private static final double NM_PER_LB_FT = 1.3558179483;
     private static final double HP_CONVERSION = 5252.113122;
 
@@ -154,6 +154,14 @@ final class PerformanceTelemetry {
             Frame copy = new Frame();
             System.arraycopy(values, 0, copy.values, 0, values.length);
             copy.set(Metric.BATTERY_CHARGE, percent);
+            return copy;
+        }
+
+        Frame withoutSpeed() {
+            if (Float.isNaN(get(Metric.SPEED))) return this;
+            Frame copy = new Frame();
+            System.arraycopy(values, 0, copy.values, 0, values.length);
+            copy.set(Metric.SPEED, Float.NaN);
             return copy;
         }
 

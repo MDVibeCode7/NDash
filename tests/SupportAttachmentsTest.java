@@ -51,6 +51,18 @@ public final class SupportAttachmentsTest {
                     () -> new BufferedReader(new StringReader(table)), "one.ndash");
             String plain = export.saveAdvanced(report, () -> null, () -> {});
             require(report.equals(new String(Files.readAllBytes(usb.toPath().resolve(plain)), StandardCharsets.UTF_8)), "default export is exact capture, no old history");
+            require(plain.startsWith("NDash-advanced-v9-"), "legacy V9 export must keep its name");
+            GearFeedback regular = new GearFeedback();
+            regular.startAdvanced(OctaneEvidence.Phase.UNMARKED, OctaneEvidence.CalibrationNote.UNKNOWN,
+                    "other", "test", 100, "one.ndash", 1);
+            regular.stop(110, GearFeedback.End.USER);
+            String v10 = DiagReport.finish(regular.text(), new ListenerEvidence(100).seal(110), "issue");
+            String bundled = export.saveReport(v10, () -> null, () -> {}, choice);
+            String bundle = new String(Files.readAllBytes(usb.toPath().resolve(bundled)), StandardCharsets.UTF_8);
+            require(bundled.startsWith("NDash-advanced-v10-") && bundle.startsWith(v10 + "\n# selected archive appendix v1\n")
+                    && bundle.contains("# archive_kind=run\n") && bundle.contains("# archive_kind=drive\n")
+                    && bundle.endsWith("# end selected archive appendix\n"), "V10 plus reviewed records in one verified export");
+            Files.delete(usb.toPath().resolve(bundled));
             List<SupportAttachments.Choice> all = SupportAttachments.list(drives, runs, -1L);
             require(!all.get(1).label().equals(all.get(2).label()), "same-kind drives get distinct chooser labels");
             byte[] driveBefore = Files.readAllBytes(drives.toPath().resolve(SessionLog.list(drives).get(1).id));

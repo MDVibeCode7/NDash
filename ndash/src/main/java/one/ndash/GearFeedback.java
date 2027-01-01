@@ -9,7 +9,7 @@ import one.ndash.PerformanceTelemetry.Metric;
 /** A bounded, local, opt-in drive report. No I/O, wall clock, or raw frame storage. */
 final class GearFeedback {
     static final String HEADER = "NDash gear feedback v1\n";
-    static final String APP_VERSION = "0.4.12";
+    static final String APP_VERSION = "1.0.0";
     static final int DURATION_MINUTES = 20;
     static final long DURATION_MS = 60_000L * DURATION_MINUTES;
     private static final float TEST_STOPPED_KMH = 0.5f;
@@ -124,11 +124,28 @@ final class GearFeedback {
     synchronized AdvancedLog startAdvanced(OctaneEvidence.Phase phase, OctaneEvidence.DriveModeNote mode,
                                            OctaneEvidence.CalibrationNote calibration, String product, String build,
                                            long now, String appPackage, int appBuild, Transmission choice, UnifiedEvidence.Device device) {
+        // V9 core for historical format and receiver fixtures. The Activity only starts the V10 overload.
+        return startAdvancedCore(phase, mode, calibration, product, build, now, appPackage, appBuild, choice, device, null);
+    }
+
+    synchronized AdvancedLog startAdvanced(OctaneEvidence.Phase phase, OctaneEvidence.DriveModeNote mode,
+                                           OctaneEvidence.CalibrationNote calibration, String product, String build,
+                                           long now, String appPackage, int appBuild, Transmission choice, UnifiedEvidence.Device device,
+                                           DiagReport.Purpose purpose, VehicleProfile vehicle) {
+        if (purpose == null || vehicle == null || now < 0 || !"one.ndash".equals(appPackage)) return null;
+        return startAdvancedCore(phase, mode, calibration, product, build, now, appPackage, appBuild, choice, device,
+                new DiagSurvey(now, purpose, vehicle));
+    }
+
+    private AdvancedLog startAdvancedCore(OctaneEvidence.Phase phase, OctaneEvidence.DriveModeNote mode,
+                                          OctaneEvidence.CalibrationNote calibration, String product, String build,
+                                          long now, String appPackage, int appBuild, Transmission choice,
+                                          UnifiedEvidence.Device device, DiagSurvey survey) {
         if (phase == null || mode == null || calibration == null || choice == null || device == null
                 || !begin(choice, product, build, now, false)) return null;
         modeScope = new ModeScope(); // Named factory mode field is independent of raw gearbox layout.
         advanced = new AdvancedLog(now, decodeGear && choice != Transmission.MANUAL,
-                phase, mode, calibration, appPackage, appBuild, choice, this.product, this.build, device, factoryObservation);
+                phase, mode, calibration, appPackage, appBuild, choice, this.product, this.build, device, factoryObservation, survey);
         selectorScope = new SelectorScope(advanced, null);
         return advanced;
     }

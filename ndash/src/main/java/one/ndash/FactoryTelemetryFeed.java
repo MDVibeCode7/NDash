@@ -66,14 +66,15 @@ final class FactoryTelemetryFeed {
     private final Handler main;
     private final Listener listener;
     private final Runnable parkingBrakeChanged;
-    private final Dashboard dashboard, manualEditing;
+    private final Dashboard dashboard, displayOnly, manualEditing;
     private Poll poll;
     private SelectorBatteryDetails latestDetails;
     private final ArrayList<SelectorBatteryDetails> recentSelectors = new ArrayList<>(SELECTOR_HISTORY_LIMIT);
 
     FactoryTelemetryFeed(Context context, Handler main, Listener listener, Runnable parkingBrakeChanged,
-                         Dashboard dashboard, Dashboard manualEditing) {
+                         Dashboard dashboard, Dashboard displayOnly, Dashboard manualEditing) {
         this.dashboard = dashboard;
+        this.displayOnly = displayOnly;
         this.manualEditing = manualEditing;
         this.context = context.getApplicationContext();
         this.main = main;
@@ -98,6 +99,10 @@ final class FactoryTelemetryFeed {
 
     long parkingBrakeDeadline() {
         return poll == null ? -1 : poll.lamp.deadline();
+    }
+
+    void interruptQuickPolling() {
+        if (poll != null) poll.pace.interrupt();
     }
 
     void clearParkingBrake() {
@@ -152,7 +157,7 @@ final class FactoryTelemetryFeed {
         }
 
         final Runnable timeout = new Runnable() {
-            @Override public void run() { report(Status.TIMED_OUT, null, -1); }
+            @Override public void run() { report(Status.TIMED_OUT, null, -1, -1); }
         };
 
         final Runnable request = new Runnable() {
@@ -160,7 +165,8 @@ final class FactoryTelemetryFeed {
                 if (poll != Poll.this) return;
                 boolean active = dashboard.active();
                 long now = SystemClock.elapsedRealtime();
-                long remaining = pace.dispatchDelay(active, now - deliveredAt);
+                boolean fresh = latestDetails == null || DctSelectorPreview.freshAt(latestDetails.observedAt, now);
+                long remaining = pace.dispatchDelay(active && fresh, now - deliveredAt, displayOnly.active());
                 if (remaining > 0) {
                     main.postDelayed(this, remaining);
                     return;
@@ -173,7 +179,7 @@ final class FactoryTelemetryFeed {
                         @Override public void run() { read(readHandbrake); }
                     });
                 } catch (RejectedExecutionException busy) {
-                    report(Status.BUSY, null, -1);
+                    report(Status.BUSY, null, -1, -1);
                 }
             }
         };
@@ -189,15 +195,17 @@ final class FactoryTelemetryFeed {
             } catch (Unavailable failure) {
                 status = failure.status;
             }
-            final long workMs = SystemClock.elapsedRealtime() - started;
+            final long finished = SystemClock.elapsedRealtime();
+            final long workMs = finished - started;
+            final long afterSpeedMs = readings == null ? -1 : finished - readings.speedObservedAt;
             final Status readingStatus = status;
             final Observation reading = readings;
             main.post(new Runnable() {
-                @Override public void run() { report(readingStatus, reading, workMs); }
+                @Override public void run() { report(readingStatus, reading, workMs, afterSpeedMs); }
             });
         }
 
-        private void report(Status status, Observation readings, long workMs) {
+        private void report(Status status, Observation readings, long workMs, long afterSpeedMs) {
             if (poll != this) return;
             main.removeCallbacks(timeout);
             if (status == Status.LIVE || status == Status.WAITING) {
@@ -206,7 +214,8 @@ final class FactoryTelemetryFeed {
                 boolean speed = status == Status.LIVE && PerformanceTelemetry.isSpeedSample(readings.frame.get(Metric.SPEED));
                 boolean active = dashboard.active();
                 deliveredAt = SystemClock.elapsedRealtime();
-                main.postDelayed(request, pace.nextDelay(active, speed, workMs, deliveredAt - requestedAt));
+                main.postDelayed(request, pace.nextDelay(active, speed, workMs, deliveredAt - requestedAt,
+                        afterSpeedMs, displayOnly.active()));
                 if (active && status == Status.LIVE && DctSelectorPreview.freshAt(readings.speedObservedAt, deliveredAt)) {
                     lamp.observe(readings.speedObservedAt, readings.details.handbrake, reader.park.api, reader.park.service);
                 } else lamp.clear();

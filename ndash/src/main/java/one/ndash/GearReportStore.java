@@ -10,7 +10,8 @@ import java.util.Arrays;
 
 /** One completed, consented report in the app's private files directory. */
 final class GearReportStore {
-    private static final int MAX_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_BYTES = DiagReport.MAX_BYTES;
+    private static final int LEGACY_MAX_BYTES = 2 * 1024 * 1024;
     private final File saved, pending;
 
     GearReportStore(File privateFiles) {
@@ -25,7 +26,7 @@ final class GearReportStore {
 
     void save(String report) throws IOException {
         byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_BYTES || !complete(report)) throw new IOException("Invalid volunteer report");
+        if (bytes.length > limit(report) || !complete(report)) throw new IOException("Invalid volunteer report");
         String previous = load();
         if (report.equals(previous)) return;
         if (previous != null) throw new IOException("A previous volunteer report is still stored");
@@ -62,11 +63,15 @@ final class GearReportStore {
             }
             byte[] bytes = out.toByteArray();
             String text = new String(bytes, StandardCharsets.UTF_8);
-            if (!complete(text) || !Arrays.equals(text.getBytes(StandardCharsets.UTF_8), bytes)) {
+            if (bytes.length > limit(text) || !complete(text) || !Arrays.equals(text.getBytes(StandardCharsets.UTF_8), bytes)) {
                 throw new IOException("Incomplete volunteer report");
             }
             return text;
         }
+    }
+
+    private static int limit(String report) {
+        return AdvancedLog.isV10(report) ? MAX_BYTES : LEGACY_MAX_BYTES;
     }
 
     static boolean complete(String report) {

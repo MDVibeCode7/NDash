@@ -48,7 +48,14 @@ if ! [[ "$build_code" =~ ^[0-9]+$ && "$badging" == *"package: name='one.ndash' v
     printf 'The APK must match one.ndash %s (build %s), API 19, with the NDash launch activity.\n' "$version" "$build_code" >&2
     exit 1
 fi
-[[ "$("$tools/aapt" dump permissions "$apk")" == 'package: one.ndash' ]]
+expected="package: one.ndash
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.BLUETOOTH'
+uses-permission: name='android.permission.ACCESS_NETWORK_STATE'"
+if [[ "$("$tools/aapt" dump permissions "$apk")" != "$expected" ]]; then
+    printf 'Unexpected APK permissions; expected only INTERNET, BLUETOOTH and ACCESS_NETWORK_STATE.\n' >&2
+    exit 1
+fi
 "$tools/apksigner" verify --min-sdk-version 19 --max-sdk-version 19 "$apk"
 
 mkdir -p build/bundles

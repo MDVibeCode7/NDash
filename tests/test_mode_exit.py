@@ -6,7 +6,14 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 app = (root / 'ndash/src/main/java/one/ndash/NDashActivity.java').read_text()
-click, = re.findall(r'brand\.setOnClickListener\(v -> (\w+\(\))\);', app)
+# All three logo layouts use the same guarded callback. Extract its real action,
+# not the call that registers it, for the KitKat denial and recovery harness.
+assert app.count('bindDashboardExit(brand);') == 1
+assert app.count('bindDashboardExit(modeBrand);') == 2
+binding, = re.findall(r'    private void bindDashboardExit\(View brand\) \{(.*?)\n    \}', app, re.S)
+assert 'style.listen(brand, v -> {' in binding
+click, = re.findall(r'if \(page == Page\.DASH && v == modeBrand && '
+                    r'\(recorder == null \|\| recorder == writer\)\) (\w+\(\));', binding)
 method = re.findall(r'    @Override public void finish\(\) \{.*?\n    \}', app, re.S)
 assert len(method) <= 1
 assert 'GET_TASKS' not in (root / 'ndash/src/main/AndroidManifest.xml').read_text()

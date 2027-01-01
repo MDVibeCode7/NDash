@@ -8,9 +8,99 @@ display = activity.split('private void present() {')[1].split('private DriveMode
 
 
 class CanvasIntegration(unittest.TestCase):
+    def test_editor_dialogs_show_draft_faces_without_enabling_edit_touches(self):
+        panel = (java / 'MyDashEditPanel.java').read_text()
+        editor = (java / 'MyDashEditor.java').read_text()
+        preset = editor.split('private void choosePreset()', 1)[1].split('private void chooseGauge()', 1)[0]
+        view = (java / 'MyDashView.java').read_text()
+        for source, name in ((panel, 'preview'), (preset, 'sample')):
+            creation = source.split(name + ' = new MyDashView(', 1)[1].split(';', 1)[0]
+            self.assertIn('MyDashView.Surface.EDITOR', creation)
+            self.assertNotIn('.enableEditor(', source)
+        gate = view.split('if (edit == null && style.styledFaces', 1)[1].split('{', 1)[0]
+        self.assertIn('surface != Surface.EDITOR', gate)
+        self.assertIn('this(context, style, units, layout, Surface.PREVIEW)', view)
+        self.assertIn('new MyDashView(context, style, units, canvas);', (java / 'InstrumentPreview.java').read_text())
+
+    def test_narrow_status_row_collapses_with_both_notices_gone(self):
+        header = activity.split('private LinearLayout dashboardHeader(', 1)[1].split('return strip;', 1)[0]
+        status = header.split('if (narrow && oilReminder != null)', 1)[1].split('// Use the existing separator', 1)[0]
+        self.assertIn('LinearLayout notices = bar.row();', status)
+        self.assertIn('bar.share(notices, gearCaptureBadge, 1, 0, -2);', status)
+        self.assertIn('bar.beside(notices, oilReminder, 0);', status)
+        self.assertIn('bar.below(strip, notices, 0, -2);', status)
+        self.assertIn('else bar.below(strip, gearCaptureBadge, 3, -2);', status)
+
+    def test_compact_live_probe_leaves_room_for_recovery_and_log(self):
+        """Run the grid's actual height choice, before Android's fillViewport second pass."""
+        import os
+        import subprocess
+        import tempfile
+
+        view = (java / 'MyDashView.java').read_text()
+        sizing = view.split('void onMeasure(int widthSpec, int heightSpec) {', 1)[1].split('setMeasuredDimension(', 1)[0]
+        probe = '''
+class GridSize {
+    enum Surface { LIVE, PREVIEW, EDITOR }
+    static class MeasureSpec {
+        static final int UNSPECIFIED = 0;
+        static int getMode(int spec) { return spec == 0 ? UNSPECIFIED : 1; }
+        static int getSize(int spec) { return spec; }
+    }
+    static class Grid { static int idealHeight(int width, int min, int max) { return 4 * min; } }
+    int resolveSize(int height, int spec) { return spec == 0 ? height : spec; }
+    final GridSize style = this, layout = this;
+    boolean compact = true;
+    int dp(int n) { return Math.round(1.5f * n); }
+    int size() { return 16; }
+    int getPaddingLeft() { return 0; } int getPaddingRight() { return 0; }
+    int getPaddingTop() { return 0; } int getPaddingBottom() { return 0; }
+    int measure(Surface surface, boolean editing, int heightSpec) {
+        int widthSpec = 770;
+        Object edit = editing ? this : null;
+''' + sizing + '''
+        return height;
+    }
+    public static void main(String[] args) {
+        GridSize v = new GridSize();
+        int room = 277 - v.dp(48) - v.dp(8) - v.dp(6);
+        int probe = v.measure(Surface.LIVE, false, 0);
+        if (probe > room) throw new AssertionError("grid probe " + probe + " exceeds " + room);
+        for (int height : new int[]{room, 308 - v.dp(14)})
+            if (v.measure(Surface.LIVE, false, height) != height) throw new AssertionError("exact grid");
+        if (v.measure(Surface.EDITOR, true, 0) != v.dp(256)) throw new AssertionError("editor targets");
+        if (v.measure(Surface.PREVIEW, false, 0) != v.dp(150)) throw new AssertionError("preview");
+        v.compact = false;
+        if (v.measure(Surface.LIVE, false, 0) != v.dp(256)) throw new AssertionError("wide grid");
+    }
+}
+'''
+        launcher = Path(os.environ['JAVA_HOME']) / 'bin/java' if os.environ.get('JAVA_HOME') else 'java'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'GridSize.java'
+            path.write_text(probe)
+            result = subprocess.run([str(launcher), str(path)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('myCanvas, MyDashView.Surface.LIVE)', activity)
+
+    def test_instrument_styles_leave_the_editor_and_saved_faces_independent(self):
+        view = (java / 'MyDashView.java').read_text()
+        self.assertIn('edit == null && style.styledFaces', view)
+        self.assertIn('face != Face.TRACE && face != Face.REV_LAMPS', view)
+        self.assertIn('getBoolean(InstrumentStyle.FACES, false)', activity)
+        gallery = activity.split('private void showAppearanceSettings(')[1].split('DashboardTheme[] choices')[0]
+        self.assertIn('new InstrumentPreview(this, units, homeLayout, myCanvas,', gallery)
+        self.assertIn('putBoolean(InstrumentStyle.FACES, faces)', gallery)
+        self.assertNotIn('MY_DASH_LAYOUT', gallery)
+        self.assertNotIn('applySharedPreset(', gallery)
+        self.assertNotIn('myCanvas =', gallery)
+
     def test_current_frame_feeds_live_canvas_and_parked_preview(self):
-        self.assertIn('myDashView.show(myDashData)', display)
+        self.assertIn('myDashView.show(myDashData, manualGear, manualEstimated)', display)
         self.assertIn('myDashEditor.show(myDashData)', display)
+        self.assertIn('myDashEditor == null && !hasSelector && preview == DctSelectorPreview.Sample.OFF', display)
+        self.assertIn('token.display(now, selector, preview,', display)
+        self.assertNotIn('manualGear', display.split('token.display(', 1)[1].split(');', 1)[0])
         self.assertIn('freshMyDashPoll(now)', display)
         self.assertEqual(display.count('engine.dashboard('), 1)
         self.assertIn('myDashData.disconnect();', activity)
@@ -179,12 +269,13 @@ public final class EditCheck {
     def test_one_automatic_selector_before_canvas_and_editor(self):
         self.assertEqual(display.count('engine.dctPreview('), 1)
         self.assertLess(display.index('engine.dctPreview('), display.index('myDashData.update('))
-        self.assertRegex(display, r'boolean showSelector = live != null \|\| track != null \|\| myDashEditor != null\s+'
-                                  r'\|\| \(myDashView != null && myDashSelector\);')
+        self.assertRegex(display, r'boolean showSelector = sourceMode != ObdMode\.ONLY && \(live != null \|\| track != null \|\| myDashEditor != null\s+'
+                                  r'\|\| \(myDashView != null && myDashSelector\)\);')
         self.assertIn('myDashSelector |= gauge == MyDashLayout.Gauge.DCT;', activity)
         self.assertRegex(display, r'preview = showSelector && !gearFeedback.manualTestActive\(\)\s+'
                                   r'\? engine.dctPreview\(now, legacy, previewReceipt\) : DctSelectorPreview.Sample.OFF;')
-        self.assertIn('myDashData.update(fresh, dash.temperatures, now, displayedSelector);', display)
+        self.assertIn('TemperatureSamples visibleTemps = sourceMode.temperatures(dash.temperatures, adapterReadings, now);', display)
+        self.assertIn('myDashData.update(fresh, visibleTemps, now, displayedSelector);', display)
         self.assertLess(display.index('myDashData.update('), display.index('myDashEditor.show('))
         self.assertIn('live.previewSelector(preview);', display)
         self.assertIn('track.previewSelector(preview);', display)
@@ -194,7 +285,8 @@ public final class EditCheck {
         self.assertIn('displayedSelector = MyDashData.displayedSelector(selector, preview);', display)
         banner = display.split('boolean hasReadings = ')[1].split(';')[0]
         self.assertIn('displayedSelector != ConfirmedDctSelector.Readout.UNAVAILABLE', banner)
-        self.assertIn('connection.setVisibility(hasReadings ? View.GONE : View.VISIBLE);', display)
+        self.assertIn('connection.setVisibility(hasReadings && sourceMode == ObdMode.FACTORY ? View.GONE : View.VISIBLE);', display)
+        self.assertIn('adapterReadings == ObdGauges.EMPTY ? "OBD disconnected"', display)
         self.assertNotIn('graphHistory.add(', display)
         self.assertIn('if (sample && g.numeric()) trace[next][i] = x;', (java / 'MyDashData.java').read_text())
 
@@ -270,6 +362,7 @@ public final class EditCheck {
         self.assertNotIn('present();', show)
         visible = activity.split('private boolean selectorVisible() {', 1)[1].split('if (live != null)', 1)[0]
         self.assertIn('if (!hasWindowFocus() || dialog != null) return false;', visible)
+        self.assertIn('if (sourceMode == ObdMode.ONLY) return false;', visible)
 
     def test_v9_swipe_rechecks_clipping_before_reversal_or_cancel(self):
         # Horizontal drift doesn't fire onScrollChanged. Check the translated bounds on each move,
@@ -299,7 +392,7 @@ public final class EditCheck {
 
     def test_cover_blocks_only_evidence_until_a_visible_present(self):
         # A preloaded but unattached layer must not suppress a visible selector.
-        after_draw = display.split('myDashView.show(myDashData);', 1)[1].split('if (showSelector) {', 1)[0]
+        after_draw = display.split('myDashView.show(myDashData, manualGear, manualEstimated);', 1)[1].split('if (showSelector) {', 1)[0]
         self.assertIn('if (tributeLayer != null && tributeLayer.getParent() != null) return;', after_draw)
         dismiss = activity.split('private void clearTribute() {', 1)[1].split('\n    }', 1)[0]
         self.assertNotIn('present();', dismiss)

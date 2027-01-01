@@ -15,6 +15,7 @@ final class DashboardSwipe extends ScrollView {
         void open();
     }
     private static final long EDIT_HOLD_MS = 3000;
+    static final int MAX_SLIDE_DP = 32;
     private EditHold edit;
     private View progress;
     private boolean holding;
@@ -42,7 +43,7 @@ final class DashboardSwipe extends ScrollView {
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         minDistance = style.dp(48);
         flickDistance = style.dp(36);
-        slide = style.dp(32);
+        slide = style.dp(MAX_SLIDE_DP);
     }
 
     // Opt in only on the live My Dash body, never on its header or in the editor.

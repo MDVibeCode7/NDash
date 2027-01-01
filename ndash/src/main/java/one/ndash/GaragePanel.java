@@ -21,6 +21,7 @@ import one.ndash.GarageProfiles.Setup;
 /** Native Garage controls intended for the Settings page's existing ScrollView. */
 final class GaragePanel extends LinearLayout {
     interface Actions {
+        boolean ready();
         Setup current();
         void changed(GarageProfiles data);
         void use(Setup setup);
@@ -43,17 +44,17 @@ final class GaragePanel extends LinearLayout {
         this.actions = actions;
         setOrientation(VERTICAL);
 
-        style.below(this, caption("Profiles save theme and colors, dashboard gauges, display redline and Shift Lab. "
+        style.below(this, caption("Profiles save colors, dashboard gauges, display redline and Shift Lab. Instrument designs are shared. "
                 + "Drive logs, run history and units do not change."), 0, -2);
         style.below(this, caption("My Dash uses one shared canvas. Park to create or manage profiles."), 4, -2);
-        save = style.button("Save current setup", view -> editName(null));
+        save = style.button("Save current setup", view -> { if (ready(view)) editName(null); });
         style.below(this, save, 8, -2);
 
         LinearLayout bindings = style.panel(9);
         style.below(bindings, style.title("LOAD ON TAB ENTRY", 17), 0, -2);
         style.below(bindings, caption("Choose an optional profile for Street or Track. These are NDash tabs, not car modes."), 3, -2);
-        street = style.button("", view -> chooseBinding(false));
-        track = style.button("", view -> chooseBinding(true));
+        street = style.button("", view -> { if (ready(view)) chooseBinding(false); });
+        track = style.button("", view -> { if (ready(view)) chooseBinding(true); });
         if (getResources().getConfiguration().screenWidthDp < 600) {
             style.below(bindings, street, 6, -2);
             style.below(bindings, track, 5, -2);
@@ -105,6 +106,14 @@ final class GaragePanel extends LinearLayout {
         setEnabled(button, hasProfiles);
     }
 
+    private boolean ready(android.view.View view) {
+        return view.isEnabled() && view.isAttachedToWindow() && actions.ready();
+    }
+
+    private boolean owns(android.content.DialogInterface window) {
+        return dialog != null && window == dialog && dialog.isShowing() && isAttachedToWindow() && actions.ready();
+    }
+
     private LinearLayout profileCard(Profile profile) {
         LinearLayout card = style.panel(9);
         style.below(card, style.title(profile.name, 18), 0, -2);
@@ -113,11 +122,15 @@ final class GaragePanel extends LinearLayout {
         style.below(card, caption(look + " · " + setup.redline + " RPM redline"), 3, -2);
         LinearLayout row = style.row();
         Button load = style.button("Load now", view -> {
+            // A list refresh retires individual cards without replacing this panel.
+            if (card.getParent() != list || !ready(view)) return;
             dismiss();
             actions.use(profile.setup);
         });
         load.setContentDescription("Load " + profile.name + " now");
-        Button manage = style.button("Manage", view -> manage(profile));
+        Button manage = style.button("Manage", view -> {
+            if (card.getParent() == list && ready(view)) manage(profile);
+        });
         setEnabled(manage, !moving);
         manage.setContentDescription("Manage " + profile.name);
         style.share(row, load, 1, 0, -2);
@@ -140,7 +153,7 @@ final class GaragePanel extends LinearLayout {
             if (name.equals(current)) checked = i + 1;
         }
         show(builder().setTitle(tabName(isTrack) + " tab setup").setSingleChoiceItems(choices, checked, (window, item) -> {
-            if (dialog != window) return;
+            if (!owns(window)) return;
             dismiss();
             change(profiles.assign(isTrack, item == 0 ? null : entries.get(item - 1).name));
         }).setNegativeButton("Cancel", null).create());
@@ -151,7 +164,7 @@ final class GaragePanel extends LinearLayout {
         if (moving) return;
         String[] choices = {"Update from current setup", "Rename", "Remove profile"};
         show(builder().setTitle(profile.name).setItems(choices, (window, item) -> {
-            if (dialog != window) return;
+            if (!owns(window)) return;
             dismiss();
             if (item == 0) {
                 confirm("Update profile?", "Replace the saved setup for “" + profile.name + "” with the current settings. "
@@ -193,7 +206,7 @@ final class GaragePanel extends LinearLayout {
         input.requestFocus();
         Button commit = name.getButton(AlertDialog.BUTTON_POSITIVE);
         commit.setOnClickListener(view -> {
-            if (dialog != name) return;
+            if (!owns(name)) return;
             GarageProfiles next;
             String typed = input.getText().toString();
             try {
@@ -216,7 +229,7 @@ final class GaragePanel extends LinearLayout {
     private void confirm(String title, String message, String label, Runnable action) {
         show(builder().setTitle(title).setMessage(message).setNegativeButton("Cancel", null)
                 .setPositiveButton(label, (window, which) -> {
-                    if (dialog != window) return;
+                    if (!owns(window)) return;
                     dismiss();
                     action.run();
                 }).create());
@@ -241,6 +254,7 @@ final class GaragePanel extends LinearLayout {
             if (dialog == window) { dialog = null; assigning = false; }
         });
         next.show();
+        ThemeControls.dialog(next, style);
     }
 
     void dismiss() {

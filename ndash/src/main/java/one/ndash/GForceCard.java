@@ -75,7 +75,7 @@ final class GForceCard extends LinearLayout {
         if (!TextUtils.equals(getContentDescription(), description)) setContentDescription(description);
     }
 
-    private static String signed(Unit unit, float value) {
+    static String signed(Unit unit, float value) {
         String number = unit.display(value);
         if (PerformanceTelemetry.UNAVAILABLE.equals(number)) return number;
         if (number.equals("-0.00")) number = "0.00";

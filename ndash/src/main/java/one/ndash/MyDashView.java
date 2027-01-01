@@ -33,12 +33,17 @@ final class MyDashView extends ViewGroup {
     private static final String ROAD_UNSET = ROAD_NOTE + "  ·  " + ROAD_SETUP;
     private static final String ROAD_MISSING = ROAD_NOTE + "  ·  Angle unavailable";
 
+    // Editor dialogs also show saved faces, without enabling drag or selection gestures.
+    enum Surface { LIVE, PREVIEW, EDITOR }
+
     interface EditTouch {
         void select(int index);
         boolean touch(int index, View tile, MotionEvent event);
     }
 
     private final DashStyle style;
+    private final Surface surface;
+    private final DashboardUnits displayUnits;
     private final MyDashData local;
     private final TextView empty;
     private final int gutter, signalInk;
@@ -49,6 +54,9 @@ final class MyDashView extends ViewGroup {
     private MyDashLayout layout;
     private Grid grid = new Grid(0, 0);
     private MyDashData data;
+    // UI overlay only; never a selector sample, a graph point or a saved tile value.
+    private String manualGear;
+    private boolean manualEstimated;
     private int steeringGraphicDirection;
     private EditTouch edit;
     private int selected = -1;
@@ -56,14 +64,24 @@ final class MyDashView extends ViewGroup {
     private boolean rejected;
 
     MyDashView(Context context, DashStyle style, DashboardUnits units, MyDashLayout layout) {
+        this(context, style, units, layout, Surface.PREVIEW);
+    }
+
+    MyDashView(Context context, DashStyle style, DashboardUnits units, MyDashLayout layout, Surface surface) {
         super(context);
         this.style = style;
+        this.surface = surface;
+        displayUnits = units;
         data = local = new MyDashData(units);
         gutter = style.dp(3);
         signalInk = DashboardPalette.hasSignalContrast(style.theme.accent, style.theme.panel)
                 ? style.theme.accent : style.theme.text;
         art = new GaugeArt(style, signalInk);
         setWillNotDraw(false);
+        if (useStudio()) {
+            if (style.instruments.signature(style.theme)) setBackground(StudioPlate.grid(context, style.instruments));
+            else setBackgroundColor(style.theme.background);
+        }
         empty = style.label("No gauges yet. Add gauges in My Dash while parked.", 16, style.theme.dim);
         empty.setGravity(Gravity.CENTER);
         empty.setBackground(style.box(style.theme.panel, style.theme.border));
@@ -80,9 +98,20 @@ final class MyDashView extends ViewGroup {
 
     /** All tiles share this UI-thread snapshot, including while editing the draft. */
     void show(MyDashData data) {
+        show(data, null, false);
+    }
+
+    void show(MyDashData data, String manual, boolean estimate) {
         boolean replaced = this.data != data;
         this.data = data;
-        for (int i = 1; i < getChildCount(); i++) ((GaugeTile) getChildAt(i)).show(replaced);
+        if (surface != Surface.LIVE || !Float.isNaN(data.value(Gauge.DCT))) manual = null;
+        boolean gearChanged = !android.text.TextUtils.equals(manualGear, manual) || manualEstimated != estimate;
+        manualGear = manual;
+        manualEstimated = estimate;
+        for (int i = 1; i < getChildCount(); i++) {
+            GaugeTile child = (GaugeTile) getChildAt(i);
+            child.show(replaced || (gearChanged && child.tile.gauge == Gauge.DCT));
+        }
     }
 
     // These faces paint their own digits. A title alone doesn't count, but any complete copy does.
@@ -124,7 +153,12 @@ final class MyDashView extends ViewGroup {
         empty.setText("No gauges yet. While parked, hold here for 3 seconds to edit.");
     }
 
+    private boolean useStudio() {
+        return edit == null && surface != Surface.EDITOR && style.instruments.original();
+    }
+
     void enableEditor(EditTouch edit) {
+        if (useStudio()) setBackground(null);
         this.edit = edit;
         // Keep real scroll targets at both sides even when a tile occupies every column.
         setPadding(style.dp(24), 0, style.dp(24), 0);
@@ -149,8 +183,14 @@ final class MyDashView extends ViewGroup {
             child.tile = item;
             if (edit != null && !child.isClickable()) {
                 child.setFocusable(true);
-                child.setOnClickListener(v -> edit.select(index));
-                child.setOnTouchListener((v, e) -> edit.touch(index, v, e));
+                GaugeTile target = child;
+                child.setOnClickListener(v -> {
+                    if (v == target && getChildAt(index + 1) == target) edit.select(index);
+                });
+                child.setOnTouchListener((v, e) -> {
+                    if (v != target || getChildAt(index + 1) != target) return true;
+                    return edit.touch(index, v, e);
+                });
             }
             child.show(true);
         }
@@ -176,7 +216,11 @@ final class MyDashView extends ViewGroup {
         int width = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
                 ? style.dp(680) : MeasureSpec.getSize(widthSpec);
         int innerWidth = Math.max(0, width - getPaddingLeft() - getPaddingRight());
+        // Leave room for the recovery controls in ScrollView's unbounded probe. The
+        // weighted live grid then gets the exact remaining height from fillViewport.
+        boolean liveProbe = surface == Surface.LIVE && MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED;
         int innerHeight = edit == null && layout.size() == 0 ? style.dp(72)
+                : edit == null && style.compact ? style.dp(liveProbe ? 116 : 150)
                 : Grid.idealHeight(innerWidth, style.dp(64), style.dp(80));
         int height = resolveSize(innerHeight + getPaddingTop() + getPaddingBottom(), heightSpec);
         setMeasuredDimension(width, height);
@@ -214,7 +258,17 @@ final class MyDashView extends ViewGroup {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (edit == null) return;
+        if (edit == null) {
+            // Paperwhite rules are in the gutters, outside the per-tile clip.
+            if (useStudio() && style.instruments == InstrumentStyle.PAPER) {
+                for (int i = 1; i < getChildCount(); i++) {
+                    GaugeTile child = (GaugeTile) getChildAt(i);
+                    if (child.studio != null) child.studio.rules(canvas, child.getLeft(), child.getTop(),
+                            child.getWidth(), child.getHeight(), gutter);
+                }
+            }
+            return;
+        }
         overlay.setStyle(Paint.Style.FILL);
         overlay.setColor(style.theme.border);
         overlay.setStrokeWidth(Math.max(1, style.dp(1)));
@@ -264,7 +318,11 @@ final class MyDashView extends ViewGroup {
         private Tile tile;
         private Face face;
         private MyDashArt design;
+        private InstrumentArt instrument;
+        private StudioFaces studio;
+        private boolean styledFace, styledTrace;
         private boolean classic, held;
+        private boolean estimated, lowEstimated, highEstimated, traceEstimated;
         private float raw = Float.NaN, low = Float.NaN, high = Float.NaN;
         private float lateral = Float.NaN, longitudinal = Float.NaN;
         private long revision;
@@ -277,7 +335,7 @@ final class MyDashView extends ViewGroup {
             this.tile = tile;
             meter = Meter.forGauge(tile.gauge);
             roadShape = tile.face == Face.STEERING_ROAD ? new Path() : null;
-            setBackground(style.box(style.theme.panel, style.theme.border));
+            if (!useStudio()) setBackground(style.box(style.theme.panel, style.theme.border));
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             ink.setTextAlign(Paint.Align.CENTER);
         }
@@ -291,10 +349,30 @@ final class MyDashView extends ViewGroup {
                 classic = tile.slot.width >= 4 && meter.metric != null && tile.face.ordinal() <= Face.POD.ordinal()
                         && tile.mode == Mode.LIVE && tile.label && tile.digits == Digits.AUTO
                         && tile.accent == Accent.THEME;
+                // A style is a rendering choice only. Never replace the face, slot or saved tile.
+                // In the editor, draw the real draft so each face change and Undo is visible.
+                styledFace = false;
+                if (edit == null && style.styledFaces && surface != Surface.EDITOR
+                        && (gauge == Gauge.RPM || gauge == Gauge.SPEED || gauge == Gauge.BOOST)
+                        && face != Face.TRACE && face != Face.REV_LAMPS) {
+                    styledFace = true;
+                    if (!useStudio() && instrument == null) instrument = new InstrumentArt(style, meter.metric);
+                    classic = false;
+                } else instrument = null;
+                if (useStudio()) {
+                    if (studio == null || studio.tile != tile)
+                        studio = new StudioFaces(getContext(), style, tile, face, meter, styledFace);
+                } else if (studio != null) {
+                    studio = null;
+                    setBackground(style.box(style.theme.panel, style.theme.border));
+                }
+                styledTrace = studio != null && (studio.sidePlot() || styledFace
+                        && style.instruments == InstrumentStyle.PULSE && tile.mode != Mode.PEAK);
                 if (classic) design = null;
                 else {
                     if (design == null) design = new MyDashArt(style, meter);
                     design.configure(tile, face);
+                    if (instrument != null) instrument.configure(design.accent, design.scale);
                 }
             }
             boolean peak = tile.mode == Mode.PEAK;
@@ -308,7 +386,7 @@ final class MyDashView extends ViewGroup {
             float lon = scope ? finite(data.value(Gauge.LONG_G)) : Float.NaN;
             boolean axesChanged = Float.compare(lateral, lat) != 0 || Float.compare(longitudinal, lon) != 0;
             boolean historyChanged = false;
-            if (scope || face == Face.TRACE) {
+            if (scope || face == Face.TRACE || styledTrace) {
                 long current = data.revision();
                 historyChanged = revision != current;
                 revision = current;
@@ -318,16 +396,30 @@ final class MyDashView extends ViewGroup {
             boolean mainChanged = format || Float.compare(raw, sample) != 0;
             boolean lowChanged = format || Float.compare(low, nextLow) != 0;
             boolean highChanged = format || Float.compare(high, nextHigh) != 0;
-            if (!mainChanged && !lowChanged && !highChanged && held == lastKnown && !axesChanged) {
+            // Editor tiles and previews have no dashboard source header. A source can change without a digit changing.
+            boolean boost = surface == Surface.EDITOR && gauge == Gauge.BOOST;
+            boolean nextHighEstimated = boost && tile.mode != Mode.LIVE && data.boostHighEstimated();
+            boolean nextLowEstimated = boost && tile.mode == Mode.RANGE && data.boostLowEstimated();
+            boolean nextEstimated = peak ? nextHighEstimated : boost && data.boostEstimated();
+            boolean nextTraceEstimated = boost && face == Face.TRACE && data.boostTraceHasEstimates();
+            boolean titleChanged = rebind || held != lastKnown || estimated != nextEstimated || traceEstimated != nextTraceEstimated;
+            boolean summaryChanged = lowChanged || highChanged || lowEstimated != nextLowEstimated || highEstimated != nextHighEstimated;
+            if (!mainChanged && !summaryChanged && !titleChanged && !axesChanged) {
                 if (historyChanged) invalidate();
                 return;
             }
-            if (rebind || held != lastKnown || gauge == Gauge.DCT) {
+            String peakCaption = nextHighEstimated ? "PEAK est." : "PEAK";
+            if (titleChanged || gauge == Gauge.DCT) {
                 held = lastKnown;
-                name = data.title(gauge);
+                estimated = nextEstimated;
+                traceEstimated = nextTraceEstimated;
+                name = gauge == Gauge.DCT && manualGear != null
+                        ? (manualEstimated ? "6MT estimate" : "6MT beta") : data.title(gauge);
                 title = tile.label || !gauge.numeric() ? name : "";
                 if (!tile.label && (gauge == Gauge.POWER || gauge == Gauge.TORQUE)) title = "Estimate";
-                if (peak) title = title.isEmpty() ? "PEAK" : "PEAK · " + title;
+                if (peak) title = title.isEmpty() ? peakCaption : peakCaption + " · " + title;
+                else if (estimated) title = title.isEmpty() ? "Live est." : title + " est.";
+                if (traceEstimated) title = title.isEmpty() ? "Trace incl. est." : title + " · Trace incl. est.";
                 if (held) title = title.isEmpty() ? "LAST" : title + " · LAST";
             }
             unit = chosen;
@@ -337,23 +429,30 @@ final class MyDashView extends ViewGroup {
             lateral = lat;
             longitudinal = lon;
             if (mainChanged) {
-                number = data.number(gauge, raw);
+                number = gauge == Gauge.DCT && manualGear != null ? manualGear : data.number(gauge, raw);
+                if (instrument != null) number = instrument.display(number);
                 if (face == Face.STEERING_ROAD && raw > 0) number = "+" + number;
                 suffix = Float.isNaN(raw) ? "" : unit;
                 reading = withUnit(number, suffix);
             }
-            if (lowChanged || highChanged) {
+            if (summaryChanged) {
+                lowEstimated = nextLowEstimated;
+                highEstimated = nextHighEstimated;
                 if (lowChanged && tile.mode == Mode.RANGE) lowText = formatted(low);
                 if (highChanged && (tile.mode == Mode.RANGE || tile.mode == Mode.BOTH)) highText = formatted(high);
                 if (tile.mode == Mode.RANGE) {
-                    lowCaption = "LO  " + lowText;
-                    highCaption = "HI  " + highText;
+                    lowCaption = (lowEstimated ? "LO est.  " : "LO  ") + lowText;
+                    highCaption = (highEstimated ? "HI est.  " : "HI  ") + highText;
                     summary = lowCaption + "   " + highCaption;
-                } else summary = tile.mode == Mode.BOTH ? "PEAK  " + highText : "";
+                } else summary = tile.mode == Mode.BOTH ? peakCaption + "  " + highText : "";
             }
             if (design != null) {
                 if (format) design.scaleLabels(data);
                 design.update(number, suffix, raw, low, high);
+            }
+            if (studio != null) {
+                if (format && styledFace) studio.scale(displayUnits.get(meter.metric));
+                studio.update(title, summary, number, unit, reading, raw, low, high);
             }
             describe();
             invalidate();
@@ -369,12 +468,22 @@ final class MyDashView extends ViewGroup {
             StringBuilder desc = description.append(name).append(", ");
             if (tile.gauge.saved()) desc.append("Saved result ");
             if (tile.mode == Mode.PEAK) desc.append("Peak ");
-            desc.append(Float.isNaN(raw) ? "unavailable" : reading);
+            if (estimated) desc.append("estimated ");
+            boolean manualDigit = tile.gauge == Gauge.DCT && manualGear != null
+                    && !PerformanceTelemetry.UNAVAILABLE.equals(manualGear);
+            desc.append(Float.isNaN(raw) && !manualDigit ? "unavailable" : reading);
             if (held) desc.append(". Last known");
-            if (tile.mode == Mode.RANGE) desc.append(". Low ").append(spoken(lowText)).append(", high ").append(spoken(highText));
-            if (tile.mode == Mode.BOTH) desc.append(". Peak ").append(spoken(highText));
-            desc.append(". ").append(tile.face.label);
-            if (face != tile.face) desc.append(": ").append(face.label);
+            if (tile.mode == Mode.RANGE) {
+                desc.append(lowEstimated ? ". Low estimate " : ". Low ").append(spoken(lowText));
+                desc.append(highEstimated ? ", high estimate " : ", high ").append(spoken(highText));
+            }
+            if (tile.mode == Mode.BOTH) desc.append(highEstimated ? ". Peak estimate " : ". Peak ").append(spoken(highText));
+            if (styledFace) desc.append(". ").append(style.instruments.title).append(" face");
+            else {
+                desc.append(". ").append(tile.face.label);
+                if (face != tile.face) desc.append(": ").append(face.label);
+                if (traceEstimated) desc.append(" including estimates");
+            }
             if (face == Face.STEERING_ROAD) {
                 desc.append(". ").append(ROAD_NOTE);
                 if (steeringGraphicDirection == 0) desc.append(". ").append(ROAD_SETUP);
@@ -406,6 +515,7 @@ final class MyDashView extends ViewGroup {
 
         @Override protected void onDraw(Canvas canvas) {
             float w = getWidth(), h = getHeight(), cx = w * .5f, pad = style.dp(9);
+            if (studio != null && studio.render(canvas, w, h, data)) return;
             if (w <= 2 * pad || h <= 2 * pad) return;
             if (tile.face == Face.STEERING_ROAD) {
                 drawSteering(canvas, w, h, pad);
@@ -413,14 +523,18 @@ final class MyDashView extends ViewGroup {
                 return;
             }
             if (!classic) pad = Math.min(style.dp(13), w * .047f);
-            boolean strip = face == Face.RACE_TACH && design.inlineTach(w - 2 * pad);
+            boolean strip = instrument == null && face == Face.RACE_TACH && design.inlineTach(w - 2 * pad);
             float header = strip ? h * .045f : drawHeader(canvas, w, h, pad);
             float body = h - header - style.dp(5);
             boolean drawn = false;
             if (design != null) {
                 int save = canvas.save();
                 canvas.translate(pad, header);
-                drawn = design.draw(canvas, w - 2 * pad, body, data, title, summary);
+                if (instrument != null) {
+                    instrument.main(canvas, w - 2 * pad, body, displayUnits.get(meter.metric), number, raw,
+                            design.low, design.high, null, 0);
+                    drawn = true;
+                } else drawn = design.draw(canvas, w - 2 * pad, body, data, title, summary);
                 canvas.restoreToCount(save);
             }
             if (!drawn) drawOriginal(canvas, w, h, cx, pad, header);
@@ -454,6 +568,7 @@ final class MyDashView extends ViewGroup {
         }
 
         private float drawHeader(Canvas canvas, float w, float h, float pad) {
+            if (studio != null) return studio.heading(canvas, w, h);
             float full = w - 2 * pad;
             if (classic) {
                 float header = Math.min(style.dp(31), h * .34f);

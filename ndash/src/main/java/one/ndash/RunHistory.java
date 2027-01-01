@@ -100,25 +100,35 @@ final class RunHistory {
         if (files == null) throw new IOException("Run storage is unavailable");
         List<Entry> entries = new ArrayList<>();
         for (File file : files) {
-            Matcher parts = NAME.matcher(file.getName());
-            if (!parts.matches() || !file.isFile() || file.length() == 0) continue;
-            long elapsed = Long.parseLong(parts.group(3));
-            if (elapsed > 60_000) continue;
-            Target target = Target.valueOf(parts.group(2));
-            long feet60 = -1, eighth = -1;
-            float finishKmh = Float.NaN;
-            if (parts.group(4) != null) {
-                feet60 = Long.parseLong(parts.group(4));
-                eighth = Long.parseLong(parts.group(5));
-                finishKmh = Integer.parseInt(parts.group(6)) / 10f;
-                if (!target.distance() || feet60 <= 0 || feet60 > eighth || eighth > elapsed
-                        || !PerformanceTelemetry.isSpeedSample(finishKmh)) continue;
-            }
-            entries.add(new Entry(file.getName(), target, Long.parseLong(parts.group(1)), elapsed, feet60, eighth, finishKmh));
+            Entry entry = entry(file.getName());
+            if (entry != null && file.isFile() && file.length() > 0) entries.add(entry);
         }
         Collections.sort(entries, (a, b) -> a.startedAt == b.startedAt ? a.id.compareTo(b.id)
                 : a.startedAt > b.startedAt ? -1 : 1);
         return entries;
+    }
+
+    static Entry entry(String id) {
+        Matcher parts = NAME.matcher(id);
+        if (!parts.matches()) return null;
+        long elapsed = Long.parseLong(parts.group(3));
+        if (elapsed > 60_000) return null;
+        Target target = Target.valueOf(parts.group(2));
+        long feet60 = -1, eighth = -1;
+        float finishKmh = Float.NaN;
+        if (parts.group(4) != null) {
+            feet60 = Long.parseLong(parts.group(4));
+            eighth = Long.parseLong(parts.group(5));
+            finishKmh = Integer.parseInt(parts.group(6)) / 10f;
+            if (!target.distance() || feet60 <= 0 || feet60 > eighth || eighth > elapsed
+                    || !PerformanceTelemetry.isSpeedSample(finishKmh)) return null;
+        }
+        return new Entry(id, target, Long.parseLong(parts.group(1)), elapsed, feet60, eighth, finishKmh);
+    }
+
+    static final int MAX_BYTES = (MAX_SAMPLES + 2) * 1025;
+    static void validateArchive(File file, Entry entry, SessionLog.Check check) throws IOException {
+        SessionLog.validateArchive(file, MAX_SAMPLES, entry.elapsedMs, check);
     }
 
     static Entry save(File directory, Completed run) throws IOException {

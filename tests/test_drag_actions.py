@@ -41,6 +41,13 @@ class View {
 }
 class LinearLayout extends View {
     LinearLayout(Context context) {}
+    static class MeasureSpec {
+        static final int UNSPECIFIED = 0, EXACTLY = 1 << 30;
+        static int makeMeasureSpec(int size, int mode) { return size | mode; }
+        static int getMode(int spec) { return spec & (3 << 30); }
+    }
+    int childHeightSpec;
+    protected void onMeasure(int width, int height) { childHeightSpec = height; }
     int screenWidthDp = 1200;
     LinearLayout getResources() { return this; }
     LinearLayout getConfiguration() { return this; }
@@ -60,6 +67,9 @@ class Button extends TextView {
 }
 class DashStyle {
     DashStyle theme = this; int text, accent, dim, border;
+    boolean compact;
+    void fill(LinearLayout p, View v) { p.addView(v); }
+    TextView fitted(String value, int size, int ink) { return label(value, size, ink); }
     Button action;
     Button button(String name, View.OnClickListener click) {
         Button b = new Button(); b.setText(name); b.listener = click;
@@ -81,6 +91,17 @@ class DashboardReadout extends View {
     DashboardReadout(Object... args) {} void showShift(Object cue) {} void show(float value, boolean peak) {}
 }
 ''' + panel[panel.index('final class AccelerationPanel'):panel.index('    private static final class Progress')] + '''
+    void checkReading(TextView view, String label, String value) {
+        DragActions.check(value.equals(view.getText()), label + " text: " + view.getText());
+        String spoken = PerformanceTelemetry.UNAVAILABLE.equals(value) ? "unavailable" : value;
+        String expected = style.compact ? label + ": " + spoken : null;
+        DragActions.check(TextUtils.equals(expected, view.getContentDescription()),
+                label + " expected " + expected + ", got " + view.getContentDescription());
+    }
+    void checkReadings(String current, long previousMs) {
+        checkReading(speed, "FACTORY SPEED", current);
+        checkReading(last, "LAST COMPLETED", DashTime.seconds(previousMs));
+    }
     static class Progress extends View { Progress(Context c, DashStyle s) {} void setFraction(float f) {} }
 }
 ''' + drag[drag.index('final class DragDashboard'):] + '''
@@ -156,10 +177,47 @@ public final class DragActions extends Context {
             check(acceleration.phase() == Phase.IDLE && runCapture == null, "failed Cancel: " + t);
         }
     }
+    void spokenReadings(boolean compact) {
+        narrow = style.compact = compact;
+        accelerationTarget = Target.KMH_100;
+        rebuild();
+        accelerationPanel.checkReadings(PerformanceTelemetry.UNAVAILABLE, -1);
+        lastAcceleration = 8785;
+        speed(118); present();
+        accelerationPanel.checkReadings(Unit.KMH.displayWithUnit(118), 8785);
+        ms += 501; present();
+        accelerationPanel.checkReadings(PerformanceTelemetry.UNAVAILABLE, 8785);
+        chooseAcceleration(Target.MPH_60_130);
+        speed(96); present();
+        accelerationPanel.checkReadings(Unit.MPH.displayWithUnit(96), -1);
+    }
     public static void main(String[] args) {
+        new DragActions().spokenReadings(false);
+        new DragActions().spokenReadings(true);
         for (boolean finish : new boolean[]{false, true}) for (boolean queued : new boolean[]{false, true})
             new DragActions().race(finish, queued);
         new DragActions().controls();
+        for (boolean finish : new boolean[]{false, true}) for (boolean queued : new boolean[]{false, true}) {
+            DragActions compact = new DragActions();
+            compact.narrow = compact.style.compact = true;
+            compact.race(finish, queued);
+        }
+        DragActions compact = new DragActions();
+        compact.narrow = compact.style.compact = true;
+        compact.controls();
+        // ScrollView first asks for an unbounded height. A wrap-content Drag timer was 346px
+        // tall in a 308px viewport at 240dpi, so fillViewport never shrank it to fit.
+        compact.rebuild();
+        compact.drag.onMeasure(533, 0);
+        int spec = compact.drag.childHeightSpec;
+        check(LinearLayout.MeasureSpec.getMode(spec) == LinearLayout.MeasureSpec.EXACTLY
+                && (spec & 0x3fffffff) >= 160 && (spec & 0x3fffffff) <= 190, "Drag unbounded height");
+        int actual = LinearLayout.MeasureSpec.makeMeasureSpec(226, LinearLayout.MeasureSpec.EXACTLY);
+        compact.drag.onMeasure(700, actual);
+        check(compact.drag.childHeightSpec == actual, "fill the actual measured height");
+        DragActions wide = new DragActions();
+        wide.rebuild(); wide.drag.onMeasure(1280, 0);
+        check(wide.drag.childHeightSpec == 0, "preserve natural wide measurement");
         System.out.println("PASS: Drag action identity, queued and retired Cancel, retry and panel guards");
     }
 }

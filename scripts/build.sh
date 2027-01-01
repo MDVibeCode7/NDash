@@ -23,7 +23,7 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/gen" "$work/classes" "$work/stubs" "$work/dex" "$work/lambda"
 manifest=ndash/src/main/AndroidManifest.xml
 "$tools/aapt2" compile --dir ndash/src/main/res -o "$work/resources.zip"
-"$tools/aapt2" link -I "$platform" --manifest "$manifest" --java "$work/gen" \
+"$tools/aapt2" link -I "$platform" --manifest "$manifest" --java "$work/gen" -A ndash/src/main/assets \
     -o "$work/unsigned.apk" "$work/resources.zip"
 
 find ndash/src/compile-stubs/java -name '*.java' -type f -print | LC_ALL=C sort > "$work/stub-sources"

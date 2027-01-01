@@ -17,6 +17,7 @@ import one.ndash.SignalHealth.State;
 
 /** A wide RPM sweep and speed readout, with thermal and cornering telemetry in view. */
 final class TrackDashboard extends LinearLayout {
+    private final InstrumentPanel instruments;
     private final LinearLayout upper;
     private final int upperMinimum, lowerHeight;
     private final DashboardReadout speed, oil, coolant, boost, peak;
@@ -25,9 +26,22 @@ final class TrackDashboard extends LinearLayout {
     private final Tachometer tach;
     private final ShiftAccent shiftAccent;
 
-    TrackDashboard(Context context, DashStyle style, DashboardUnits units, LiveDashboard.Actions actions) {
+    TrackDashboard(Context context, DashStyle style, DashboardUnits units, PerformanceHistory history, LiveDashboard.Actions actions) {
         super(context);
         setOrientation(VERTICAL);
+        if (style.useInstrumentPanel()) {
+            instruments = new InstrumentPanel(context, style, units, history, null, actions);
+            selector = instruments.selector;
+            addView(instruments, new LayoutParams(-1, -1));
+            upper = null;
+            upperMinimum = lowerHeight = 0;
+            speed = oil = coolant = boost = peak = null;
+            force = null;
+            tach = null;
+            shiftAccent = null;
+            return;
+        }
+        instruments = null;
         Configuration config = getResources().getConfiguration();
         boolean wide = config.screenWidthDp >= 900;
         boolean sideBySide = config.screenWidthDp >= 620;
@@ -90,7 +104,12 @@ final class TrackDashboard extends LinearLayout {
                 () -> actions.metric(metric));
     }
 
+    void updateTraces(long elapsed) {
+        if (instruments != null) instruments.traces(elapsed);
+    }
+
     void useViewport(int available) {
+        if (instruments != null) return;
         int height = Math.max(upperMinimum, available - lowerHeight);
         LayoutParams size = (LayoutParams) upper.getLayoutParams();
         if (size.height != height) { size.height = height; upper.setLayoutParams(size); }
@@ -100,15 +119,20 @@ final class TrackDashboard extends LinearLayout {
 
     void previewSelector(DctSelectorPreview.Sample preview) { selector.preview(preview); }
 
-    void show(Frame frame, float peakSpeed, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
+    void show(Frame frame, Timeline.Peaks peaks, TemperatureSamples temperatures, long now, ShiftPattern.Cue shift,
               ConfirmedDctSelector.Readout gear, String manualGear, boolean manualEstimated) {
+        if (instruments != null) {
+            selector.show(gear, manualGear, manualEstimated);
+            instruments.show(frame, peaks, temperatures, now, shift);
+            return;
+        }
         tach.shiftLamp.show(shift);
         shiftAccent.show(shift);
         tach.show(frame.get(Metric.RPM));
         speed.show(frame.get(Metric.SPEED), false);
         selector.show(gear, manualGear, manualEstimated);
         boost.show(frame.get(Metric.BOOST), false);
-        peak.show(peakSpeed, false);
+        peak.show(peaks.high(Metric.SPEED), false);
         oil.show(temperatures.oil.display(now), temperatures.oil.state(now) == State.HELD);
         coolant.show(temperatures.coolant.display(now), temperatures.coolant.state(now) == State.HELD);
         force.update(frame.get(Metric.G_LATERAL), frame.get(Metric.G_LONGITUDINAL));

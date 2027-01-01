@@ -28,7 +28,7 @@ final class SessionLog {
     static final int MAX_SESSIONS = 40;
     private static final int MAX_ROWS = (int) (MAX_DURATION_MS / SAMPLE_MS) + 2;
     // Bounded read size, with room for two hours of the denser 14-channel CSV.
-    private static final long MAX_BYTES = 16L * 1024 * 1024;
+    static final long MAX_BYTES = 16L * 1024 * 1024;
     private static final Pattern FILENAME = Pattern.compile("NDash-([0-9]{1,16})-[0-9a-f]{32}\\.csv");
     private static final Metric[] V1_COLUMNS = {
             Metric.SPEED, Metric.RPM, Metric.BOOST, Metric.POWER, Metric.TORQUE, Metric.OIL_TEMP,
@@ -98,9 +98,28 @@ final class SessionLog {
     }
 
     static Data read(File file) throws IOException {
-        if (file.length() > MAX_BYTES) throw new IOException("Log is too large");
         Data data = new Data();
-        try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+        scan(file, data, null, MAX_ROWS, -1);
+        return data;
+    }
+
+    static boolean archiveName(String id) { return FILENAME.matcher(id).matches(); }
+    interface Check { void check() throws IOException; }
+
+    // Local crash recovery deliberately skips bad rows. A portable copy must be complete:
+    // check every row with the same versioned reader, without retaining two hours of Frames.
+    static void validateArchive(File file, int limit, long runMs, Check guard) throws IOException {
+        scan(file, null, guard, Math.min(limit, MAX_ROWS), runMs);
+    }
+
+    private static final Pattern NUMBER = Pattern.compile("-?[0-9]+(?:\\.[0-9]+)?(?:E-?[0-9]+)?");
+
+    private static void scan(File file, Data data, Check guard, int limit, long runMs) throws IOException {
+        if (file.length() > MAX_BYTES) throw new IOException("Log is too large");
+        boolean strict = data == null;
+        try (FileInputStream input = new FileInputStream(file);
+             BufferedReader in = new BufferedReader(new InputStreamReader(
+                     strict ? new CheckedRows(input, guard) : input, StandardCharsets.UTF_8))) {
             String magic = in.readLine();
             String header = in.readLine();
             Metric[] columns;
@@ -109,22 +128,69 @@ final class SessionLog {
             else throw new IOException("Unrecognized log format");
             long previous = -1;
             String line;
-            for (int seen = 0; seen < MAX_ROWS && (line = in.readLine()) != null; seen++) {
-                if (line.length() > 1024) continue;
+            int seen = 0;
+            for (; seen < limit && (line = in.readLine()) != null; seen++) {
+                if (line.length() > 1024) {
+                    if (strict) throw new IOException();
+                    continue;
+                }
                 String[] fields = line.split(",", -1);
                 // The terminator distinguishes a complete record from a partially written final row.
-                if (fields.length != columns.length + 2 || !".".equals(fields[fields.length - 1])) continue;
+                if (fields.length != columns.length + 2 || !".".equals(fields[fields.length - 1])) {
+                    if (strict) throw new IOException();
+                    continue;
+                }
                 long time;
                 try { time = Long.parseLong(fields[0]); }
-                catch (NumberFormatException malformed) { continue; }
-                if (time <= previous || time > MAX_DURATION_MS) continue;
+                catch (NumberFormatException malformed) {
+                    if (strict) throw new IOException();
+                    continue;
+                }
+                if (time <= previous || time > MAX_DURATION_MS) {
+                    if (strict) throw new IOException();
+                    continue;
+                }
+                if (strict && !Long.toString(time).equals(fields[0])) throw new IOException();
                 float[] values = new float[columns.length];
-                for (int i = 0; i < values.length; i++) values[i] = parse(fields[i + 1]);
-                data.add(new Sample(time, Frame.fromValues(columns, values)));
+                for (int i = 0; i < values.length; i++) {
+                    String field = fields[i + 1];
+                    if (strict && field.length() > 24) throw new IOException();
+                    float value = values[i] = parse(field);
+                    if (strict && !field.isEmpty() && (Float.isNaN(value) || Float.isInfinite(value)
+                            || !NUMBER.matcher(field).matches()
+                            || columns[i] == Metric.SPEED && !PerformanceTelemetry.isSpeedSample(value)
+                            || columns[i] == Metric.GEAR_SELECTOR && (value < 0 || value > 3 || value != (int)value)))
+                        throw new IOException();
+                }
+                if (runMs >= 0 && Float.isNaN(values[0])) throw new IOException();
+                if (!strict) data.add(new Sample(time, Frame.fromValues(columns, values)));
                 previous = time;
             }
+            if (strict && (seen == 0 || in.read() != -1 || runMs >= 0 && (seen < 2 || previous < runMs
+                    || previous > runMs + 500))) throw new IOException("Incomplete recording");
         }
-        return data;
+    }
+
+    /** Bound readLine before it can allocate an entire single-line input. */
+    private static final class CheckedRows extends java.io.FilterInputStream {
+        private final Check guard;
+        private int line, total;
+        CheckedRows(FileInputStream input, Check guard) { super(input); this.guard = guard; }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            guard.check();
+            int n = super.read(b, off, len);
+            if (n < 0) {
+                if (line != 0) throw new IOException("Incomplete final row");
+                return -1;
+            }
+            total += n;
+            if (total > MAX_BYTES) throw new IOException();
+            for (int i = off; i < off + n; i++) {
+                if (b[i] == '\n') line = 0;
+                else if (b[i] < 32 || b[i] > 126 || ++line > 1024) throw new IOException();
+            }
+            return n;
+        }
     }
 
     static boolean delete(File directory, Entry entry) { return new File(directory, entry.id).delete(); }

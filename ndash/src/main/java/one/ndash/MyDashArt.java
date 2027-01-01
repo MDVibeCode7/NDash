@@ -124,6 +124,8 @@ final class MyDashArt {
         p.setTextSize(size);
         float a = p.measureText(number);
         float us = Math.min(size * .40f, Math.max(16 * dp, size * .26f));
+        // In a short, broad slot keep the unit inline. Two tiny stacked lines waste its width.
+        if (style.compact && width > 3 * size) us = Math.max(us, Math.min(12 * dp, size * .69f));
         p.setTypeface(DashStyle.TITLE);
         p.setTextSize(us);
         float b = unit.isEmpty() ? 0 : p.measureText(unit);
@@ -344,9 +346,15 @@ final class MyDashArt {
         return !Float.isNaN(pos) && Math.max(0, Math.ceil(pos * 8) - 1) == i;
     }
 
-    private void trace(Canvas c, float w, float h, MyDashData data) {
-        float top = h * .63f, bottom = h * .95f, height = bottom - top;
-        group(c, w * .5f, top * .46f, w, h * .50f);
+    void trace(Canvas c, float w, float h, MyDashData data) {
+        int save = c.save();
+        boolean inline = style.compact && h < dp * 50 && w > h * 3;
+        float top = h * (inline ? .12f : .63f), bottom = h * .95f, height = bottom - top;
+        if (inline) {
+            group(c, w * .255f, h * .49f, w * .49f, h * .82f);
+            c.translate(w * .53f, 0);
+            w *= .45f;
+        } else group(c, w * .5f, top * .46f, w, h * .50f);
         line(colors.border, dp);
         for (int i = 0; i < 3; i++) {
             float y = top + i * .5f * height;
@@ -387,6 +395,7 @@ final class MyDashArt {
         }
         if (!Float.isNaN(low)) mark(c, w * .94f, bottom - height * low, w, bottom - height * low);
         if (!Float.isNaN(high)) mark(c, 0, bottom - height * high, w * .06f, bottom - height * high);
+        c.restoreToCount(save);
     }
 
     private void dot(Canvas c, float x, float y, float r) {

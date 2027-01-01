@@ -149,6 +149,13 @@ final class SessionGraph extends View {
         if (viewport.pan(direction * Math.max(1, viewport.span() / 2))) windowChanged();
     }
 
+    void restoreInspection(SessionGraph previous) {
+        if (series != previous.series || metric != previous.metric || second != null || previous.second != null) return;
+        viewport.restoreWindow(previous.viewport);
+        windowChanged();
+        choose(previous.selected); // Reformat the original sample in the current unit.
+    }
+
     private void windowChanged() {
         if ((selected >= 0 && !viewport.contains(series.timeAt(selected)))
                 || (comparedAt >= 0 && !viewport.contains(comparedAt))) {

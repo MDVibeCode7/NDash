@@ -32,7 +32,136 @@ final class GearUsbExport {
     interface MountTable { BufferedReader open() throws IOException; }
     interface AppDirectories { File[] list(); }
     interface SaveGuard { void check() throws Unavailable; }
-    private interface Content { void write(OutputStream out) throws IOException; }
+    interface Content { void write(OutputStream out) throws IOException; }
+
+    /** Backups are not presets: bind the choice to this reader, this mount and the listed file. */
+    static final class BackupSource {
+        final String name;
+        final long length;
+        private final GearUsbExport owner;
+        private final Mount drive;
+        private final File file;
+        private final long modified;
+
+        private BackupSource(GearUsbExport owner, Mount drive, File file, String name, long length) {
+            this.owner = owner;
+            this.drive = drive;
+            this.file = file;
+            this.name = name;
+            this.length = length;
+            modified = file.lastModified();
+        }
+    }
+
+    private static final String BACKUP = ".ndashbackup";
+    static final long MAX_BACKUP = 768L * 1024 * 1024;
+    interface BackupReader<T> { T read(InputStream stream) throws IOException; }
+
+    String saveBackup(Content content, AppDirectories folders, SaveGuard parked) throws IOException {
+        if (content == null || parked == null) throw new IOException();
+        // A theme can take a while to validate. Check again when its bytes actually reach
+        // the volume, not just when the producer started or the final rename is due.
+        Content bounded = output -> content.write(new OutputStream() {
+            long remaining = MAX_BACKUP;
+            @Override public void write(int b) throws IOException {
+                parked.check();
+                if (remaining == 0) throw new IOException();
+                output.write(b);
+                remaining--;
+            }
+            @Override public void write(byte[] data, int offset, int length) throws IOException {
+                if (length < 0 || length > remaining) throw new IOException();
+                while (length > 0) {
+                    parked.check();
+                    int n = Math.min(length, 32768);
+                    output.write(data, offset, n);
+                    offset += n;
+                    remaining -= n;
+                    length -= n;
+                }
+            }
+        });
+        return export("NDash-backup-" + System.currentTimeMillis() + "-", BACKUP, bounded, folders, parked);
+    }
+
+    List<BackupSource> listBackups(AppDirectories folders, SaveGuard parked) throws IOException {
+        parked.check();
+        Mount drive = selectedMount(null, null, true);
+        List<BackupSource> results = new ArrayList<>();
+        boolean readable = collectBackups(drive, drive.root, "", results, parked);
+        parked.check();
+        File scoped = appDirectory(drive, folders, true);
+        if (scoped != null) readable |= collectBackups(drive, scoped, appUsbFolder + "/", results, parked);
+        parked.check();
+        requireSameMount(drive, drive.root, true);
+        if (!readable) throw new Unavailable("Cannot list backups. Try a readable USB drive.");
+        Collections.sort(results, (a, b) -> b.name.compareTo(a.name));
+        return results;
+    }
+
+    private boolean collectBackups(Mount drive, File folder, String path, List<BackupSource> results,
+                                   SaveGuard parked) throws IOException {
+        parked.check();
+        requireSameMount(drive, folder, true);
+        parked.check();
+        String[] names = folder.list();
+        parked.check();
+        requireSameMount(drive, folder, true);
+        if (names == null) return false;
+        if (names.length > MAX_DIRECTORY_ENTRIES) throw new Unavailable("Too many files. Try a smaller USB folder.");
+        for (String name : names) {
+            if (!name.endsWith(BACKUP) || !PRESET_BASENAME.matcher(name).matches()) continue;
+            parked.check();
+            File file = new File(folder, name);
+            if (!file.equals(file.getCanonicalFile()) || !file.isFile() || !file.canRead()) continue;
+            long length = file.length();
+            if (length <= 0 || length > MAX_BACKUP) continue;
+            requireSameMount(drive, file, true);
+            if (results.size() == MAX_PRESETS) throw new Unavailable("Keep at most 32 backups on the drive and retry.");
+            results.add(new BackupSource(this, drive, file, path + name, length));
+        }
+        return true;
+    }
+
+    void verifyBackup(BackupSource source, SaveGuard parked) throws IOException {
+        parked.check();
+        if (source == null || source.owner != this) throw new IOException();
+        requireSameMount(source.drive, source.file, true);
+        parked.check();
+        if (!source.file.isFile() || source.file.length() != source.length || source.file.lastModified() != source.modified)
+            throw new Unavailable("USB backup changed. Choose it again.");
+    }
+
+    <T> T readBackup(BackupSource source, SaveGuard parked, BackupReader<T> reader) throws IOException {
+        verifyBackup(source, parked);
+        T result;
+        try (FileInputStream input = new FileInputStream(source.file)) {
+            verifyBackup(source, parked);
+            result = reader.read(new InputStream() {
+                long remaining = source.length;
+                @Override public int read() throws IOException {
+                    parked.check();
+                    if (remaining == 0) return -1;
+                    int b = input.read();
+                    if (b >= 0) remaining--;
+                    return b;
+                }
+                @Override public int read(byte[] data, int offset, int length) throws IOException {
+                    parked.check();
+                    if (length == 0) return 0;
+                    if (remaining == 0) return -1;
+                    int n = input.read(data, offset, (int)Math.min(remaining, Math.min(length, 32768)));
+                    if (n == 0) throw new IOException();
+                    if (n > 0) remaining -= n;
+                    return n;
+                }
+            });
+            parked.check();
+            if (input.getChannel().position() != source.length || input.read() != -1) throw new IOException();
+        }
+        verifyBackup(source, parked);
+        return result;
+    }
 
     /** Opaque selection from a list made by this exporter, on one exact mount. */
     static final class PresetSource {
@@ -103,7 +232,8 @@ final class GearUsbExport {
         guard.check();
         if (!GearReportStore.complete(report)) throw new Unavailable("The report is incomplete and was not exported.");
         byte[] bytes = report.getBytes(StandardCharsets.UTF_8);
-        String prefix = AdvancedLog.isV9(report) ? "NDash-advanced-v9-"
+        String prefix = AdvancedLog.isV10(report) ? "NDash-advanced-v10-"
+                : AdvancedLog.isV9(report) ? "NDash-advanced-v9-"
                 : AdvancedLog.isV8(report) ? "NDash-advanced-v8-"
                 : AdvancedLog.isV7(report) ? "NDash-advanced-v7-" : AdvancedLog.isUnified(report) ? "NDash-advanced-v6-" : AdvancedLog.isReport(report) ? "NDash-advanced-"
                 : OctaneEvidence.isReport(report) ? "NDash-octane-test-" : ManualGearCapture.isReport(report) ? "NDash-6MT-test-" : "NDash-gear-feedback-";
@@ -331,7 +461,7 @@ final class GearUsbExport {
             }
             try (InputStream input = new FileInputStream(target)) {
                 if (presetCopy) requireSameMount(drive, finalPath);
-                if (!matches(input, length, written.digest())) throw new IOException("USB readback differs");
+                if (!matches(input, length, written.digest(), BACKUP.equals(extension) ? parked : null)) throw new IOException("USB readback differs");
             }
             requireSameMount(drive, finalPath);
             checkSave(parked);
@@ -456,10 +586,11 @@ final class GearUsbExport {
     }
 
     /** Bounded verification, without a second in-memory copy of a two-hour CSV. */
-    private static boolean matches(InputStream input, long length, byte[] expected) throws IOException {
+    private static boolean matches(InputStream input, long length, byte[] expected, SaveGuard guard) throws IOException {
         MessageDigest readback = sha256();
         byte[] buffer = new byte[8192];
         while (length > 0) {
+            checkSave(guard);
             int count = input.read(buffer, 0, (int) Math.min(length, buffer.length));
             if (count <= 0) return false;
             readback.update(buffer, 0, count);

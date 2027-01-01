@@ -1,5 +1,92 @@
 # Changelog
 
+## 1.0.0 · Android build 63 · Public release
+
+First public update since 0.4.12. The 0.5.x notes below trace the changes included in 1.0.0, not separate public downloads.
+
+- Preview 19 built-in themes and browse approved Full Custom V2 and Freeform V3 designs in Themes & Colors. You can match Settings to a V3 theme or keep your colours.
+- On compatible NEMESIS 1.18+ installations, opt in to automatic display backup without needing a second app. Keep an existing helper while migrating. A Manager update can erase app data: export important items **before** installing.
+- Advanced Logs V10 adds optional vehicle details and listener diagnostics. Reports stay on the radio until you export them.
+
+- After an update, scan **Change Logs** with your phone while parked. **Okay** acknowledges this build. To revisit the link, open **Settings → General → Change Logs**. The website is a separate release.
+- **Settings → General → USB backup & restore** saves layouts, downloaded themes, favourites, drives and drag runs separately from automatic display backup. Stay stopped in factory Park. Files are not encrypted. Review before restoring; existing settings and files win. [Limits and first upgrade](UPDATES.md).
+- First setup previews My Dash and the swipe order before you save. Live and saved Peaks now make room for the entire value and time label.
+- On a responsive radio, the focused Factory Data dashboard can request its next speed sample a little sooner. It never fills gaps with invented readings. No recording or Drag timing changes.
+- **RPM & Shift → 6MT gear (beta)** explains readiness and the available source before you opt in. For clutch-pedal cars only. N Mode needs a supported layout. The separate speed/RPM estimate is limited to stock Elantra N 6MT gearing and 245/35R19 tyres. Both are off by default. `3?` is tentative, `—` means unavailable, not neutral.
+- Factory Data remains the default. Optional OBD modes under **Settings → Diagnostics → Data Source** are still in early testing. No vehicle selection is required; see [OBD.md](OBD.md) for connection and sensor limits.
+- Logs and Diagnostics no longer include Passenger View. Motion during Advanced Logs or the Octane monitor returns to the dashboard without ending a recording. Garage profiles, assignments and sharing stay in place.
+
+## 0.5.12 · Android build 62 · Private testing
+
+- In a downloaded Freeform V3 preview, choose **Keep my colours** (default) or **Match theme** for Settings and menus, then tap **Apply**. Back discards the choice. You can change it on the active download.
+- Match uses the creator’s Street background and accent with automatic contrast. No new Studio export is needed. Existing selections, saved presets, profiles, gauges, controls and alerts are unchanged.
+
+## 0.5.11 · Android build 61 · Private testing
+
+- Applied Freeform V3 designs use the full dashboard on Street, Track and enabled My Dash. Swipe to move between pages. Use the creator-positioned gear to open Settings. Clock and mode follow the design.
+- Keep active warnings and capture indicators visible without a permanent header. Built-in dashboards, Drag and Full Custom V2 keep their native controls.
+
+## 0.5.10 · Android build 60 · Private testing
+
+- Keep the tentative N Mode reading first on known 6MT layouts. Offer a separate, default-off speed/RPM fallback on those layouts for a stock Elantra N manual with 245/35R19 tires. Other firmware still needs its own estimate opt-in. Show live reasons in RPM & Shift and Signal check.
+- Use the existing gear tile on Street, Track, My Dash and Community pages. Preserve saved tile IDs. Neither tentative source supplies DCT history, Park, editing, timing or recorded selectors.
+- Integrate Advanced Logs V10 from NDash-Diag 1.0.1 into regular NDash. Keep the dashboard report core, optional attachments and prior report review/export. Add optional owner-reported vehicle details and a bounded, read-only listener survey during a consented capture.
+
+## 0.5.9 · Android build 59 · Private testing
+
+- Add reviewed Freeform V3 pages alongside Full Custom V2. Keep existing downloads, native units, graph taps and separate Sync, Download and Apply steps.
+- Let creators position a required Settings gear on each V3 page. The live gear opens native Settings. The fixed header button remains available.
+- Validate the drawing and bounded image and glyph packets locally. Keep the last catalogue and active design if either collection fails to refresh.
+
+## 0.5.8 · Android build 58 · Private testing
+
+- Bring the Studio In-car gallery to Themes & Colors: Official, Community, Downloaded, Favourites, Street thumbnails, page previews and Enlarge. Sync, Download and Apply remain separate.
+- Fit applied Community dashboards to the full-size radio canvas, including the top of the center dial. Keep graph taps aligned, controls independent and all existing downloads in place.
+
+## 0.5.7 · Android build 57 · Private testing
+
+- Add a local password for a single Community visit on the supported Android SDK emulator. No Park or vehicle reading is synthesized. A normal tap and all on-radio checks are unchanged.
+
+## 0.5.6 · Android build 56 · Unreleased
+
+- Add an opt-in Community browser for approved Full Custom V2 instrument artwork. Manual Wi-Fi Sync, deliberate Download and parked Apply are separate. Retain the built-in themes and the existing preferences independently.
+- Validate bounded cosmetic layer data locally and render it on native Canvas. No themes execute code or modify vehicle/diagnostic settings. Development build only, not a signed package.
+
+## 0.5.5 · Android build 55 · Unreleased
+
+- Offer one-app automatic backup after setup and in General on compatible NEMESIS 1.18+ packages. Explain that apps on the same radio can read these settings, including profile names. Wait for explicit opt-in before saving.
+- Include My Dash, custom colours, Garage and other supported display choices. Restore on clean data, verify saves, pause on conflicts and allow removal without resetting the dashboard.
+- Keep the separate signed helper and the Build 54 basic display copy as migration paths. [Read before updating](UPDATES.md). No changes to vehicle inputs, controls or permissions.
+
+## 0.5.4 · Android build 54 · Unreleased
+
+- Introduce Street and My Dash with labeled sample dashboards. Offer optional My Dash, page order, visibility, start page and page buttons in one first-time setup. Skip does not apply the draft.
+- Check for saved settings before committing a fresh setup. Protect different local and helper settings.
+- Add a manual, confirmed copy of basic display preferences to the NEMESIS 1.18 package store. The private NDash Settings helper still takes priority. See [Keeping your settings](UPDATES.md).
+
+## 0.5.3 · Android build 53 · Unreleased
+
+- Open the dashboard directly with Factory Data on new installs. Preserve previously saved sources.
+- Choose OBD Assist or OBD Data Only in Settings → Diagnostics → Data Source. Both are marked Early testing.
+
+## 0.5.2 · Android build 52 · Unreleased
+
+- First-run source choice and Settings → Diagnostics → Data Source. Factory Data stays the default, with opt-in OBD Assist or OBD-only gauges.
+- Test a local Wi-Fi or paired Bluetooth Classic ELM adapter and see the standard readings actually returned. No make or region lock. No OEM extensions or vehicle control commands.
+- Separate live gauges and history from the factory-only Park, gear logic, timing and saved logs. Disconnects invalidate adapter readings; unsupported readings stay unavailable.
+
+## 0.5.1 · Android build 51 · Unreleased
+
+- One theme gallery for all 19 choices. Apply a theme once to use its colors across NDash, including Settings, Logs, Garage and dialogs.
+- Keep saved combinations, Custom Look, the My Dash face choice, Garage and automatic colors. Picking a named design again restores its own colors. Back cancels the preview.
+
+## 0.5.0 · Android build 50 · Unreleased
+
+- Added twelve native instrument styles beside Classic, including Pit Lane, Endurance and Time Attack. Preview Street, Track or My Dash with simulated readings, then apply or discard the selection. Seven existing themes and Custom Look remain available.
+- Existing My Dash layouts keep their chosen faces by default. Optional styled faces do not rewrite the canvas. Assigned and drive-mode colors keep priority.
+- Reflowed compact dashboards, including the Drag targets and distance splits, without replacing the wide Classic layout.
+- Added the style and face settings to radio backup and carried forward the Cold oil reminder backup fix. Snapshots from older versions retain their existing settings. NDash Settings 1.0.0 needs no change.
+
 ## 0.4.12 · Android build 49
 
 - **Settings → RPM & Shift → 6MT gear (beta)** no longer needs a firmware match to opt in. Enable it only while safely parked on a clutch-pedal car with a fresh stopped speed reading.

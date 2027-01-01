@@ -36,6 +36,11 @@ final class GraphViewport {
 
     boolean reset() { return place(start, end - start); }
 
+    // Copy the interval, not the mutable viewport owned by the old graph's controls.
+    void restoreWindow(GraphViewport previous) {
+        if (start == previous.start && end == previous.end) place(previous.from, previous.span());
+    }
+
     int nearest(Timeline series, long time) {
         int first = series.lowerBound(from), last = series.upperBound(to) - 1;
         if (first > last) return -1;

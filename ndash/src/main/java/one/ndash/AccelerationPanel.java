@@ -18,6 +18,7 @@ final class AccelerationPanel extends LinearLayout {
     interface ChooseTarget { void choose(Target target); }
     interface RunAction { void click(AccelerationPanel panel, RunHistory.Capture attempt); }
 
+    private static final String SPEED_LABEL = "FACTORY SPEED", LAST_LABEL = "LAST COMPLETED";
     private final int accent;
     private final int dim;
     private final Unit speedUnit;
@@ -44,6 +45,64 @@ final class AccelerationPanel extends LinearLayout {
         this.speedUnit = speedUnit;
 
         LinearLayout row = style.row();
+        if (style.compact) {
+            // Use the entire width for the five choices. Do not stack two button rows
+            // and a history footer on top of the instruments on a short radio.
+            LinearLayout targetsRow = style.row();
+            for (int i = 0; i < choices.length; i++) {
+                Target target = choices[i];
+                Button choice = style.button(target.label, v -> choose.choose(target));
+                choice.setPadding(style.dp(2), 0, style.dp(2), 0);
+                targets[i] = choice;
+                style.share(targetsRow, choice, target.distance() ? 4 : 5, i == 0 ? 0 : 3, 48);
+            }
+            style.below(this, targetsRow, 0, 48);
+            style.below(this, style.rule(style.theme.border), 2, 1);
+            LinearLayout readout = style.panel(2);
+            LinearLayout header = style.row();
+            clock = style.fitted("—", 38, style.theme.text);
+            status = style.fitted("", 16, style.theme.text);
+            LinearLayout description = style.column();
+            style.fill(description, style.fitted("DRAG TIMER  /  ESTIMATE", 13, dim));
+            style.fill(description, status);
+            style.share(header, clock, 4, 0, -1);
+            style.share(header, description, 6, 2, -1);
+            style.fill(readout, header);
+            LinearLayout scale = style.row();
+            scaleLeft = style.fitted("", 13, dim);
+            scaleRight = style.fitted("", 13, dim);
+            progress = new Progress(context, style);
+            style.share(scale, scaleLeft, 2, 0, 17);
+            style.share(scale, progress, 5, 2, 6);
+            style.share(scale, scaleRight, 2, 2, 17);
+            style.below(readout, scale, 1, 18);
+            LinearLayout splits = style.row();
+            sixty = split(style, splits, "60 FT", 0);
+            eighth = split(style, splits, "1/8 MI SPLIT", 2);
+            eighthCell = (View) eighth.getParent();
+            finishSpeed = split(style, splits, "FINISH SPEED", 2);
+            splitRow = splits;
+            style.fill(readout, splits);
+            style.share(row, readout, 53, 0, -1);
+
+            LinearLayout right = style.panel(2);
+            LinearLayout telemetry = style.row();
+            speed = split(style, telemetry, SPEED_LABEL, 0);
+            last = split(style, telemetry, LAST_LABEL, 3);
+            style.fill(right, telemetry);
+            LinearLayout commands = style.row();
+            controls = style.column();
+            showAction(null);
+            arm.setEnabled(false);
+            style.share(commands, controls, 1, 0, 48);
+            history = style.button("Run history", v -> browseRuns.run());
+            style.share(commands, history, 1, 3, 48);
+            style.below(right, commands, 1, 48);
+            style.share(row, right, 47, 4, -1);
+            style.fill(this, row);
+            style.below(this, style.fitted("Closed course only · Read-only timer · Factory-speed estimates · No GPS or track timing · No rollout", 13, dim), 0, 14);
+            return;
+        }
         LinearLayout readout = style.panel(narrow ? 13 : 12);
         readout.setGravity(Gravity.CENTER_VERTICAL);
         style.below(readout, style.rule(accent), 0, 1);
@@ -96,12 +155,12 @@ final class AccelerationPanel extends LinearLayout {
 
         LinearLayout numbers = style.row();
         LinearLayout currentSpeed = style.column();
-        currentSpeed.addView(style.label("FACTORY SPEED", 14, dim));
+        currentSpeed.addView(style.label(SPEED_LABEL, 14, dim));
         speed = style.number("—", narrow ? 24 : 31, style.theme.text);
         style.below(currentSpeed, speed, 4, -2);
         style.share(numbers, currentSpeed, 1, 0, -2);
         LinearLayout previous = style.column();
-        previous.addView(style.label("LAST COMPLETED", 14, dim));
+        previous.addView(style.label(LAST_LABEL, 14, dim));
         last = style.number("—", narrow ? 24 : 31, style.theme.text);
         style.below(previous, last, 4, -2);
         style.share(numbers, previous, 1, 8, -2);
@@ -124,6 +183,14 @@ final class AccelerationPanel extends LinearLayout {
 
     private TextView split(DashStyle style, LinearLayout bar, String label, int margin) {
         LinearLayout cell = style.column();
+        if (style.compact) {
+            TextView value = style.fitted("—", 21, style.theme.text);
+            value.setContentDescription(label + ": unavailable");
+            style.fill(cell, style.fitted(label, 12, dim));
+            style.fill(cell, value);
+            style.share(bar, cell, 1, margin, -1);
+            return value;
+        }
         cell.addView(style.label(label, 13, dim));
         TextView value = style.number("—", 21, style.theme.text);
         value.setContentDescription(label + ": unavailable");
@@ -140,7 +207,8 @@ final class AccelerationPanel extends LinearLayout {
         arm = style.button(attempt == null ? "Arm run" : "Cancel run", v -> {
             if (v == arm && v.isEnabled()) action.click(this, attempt);
         });
-        style.below(controls, arm, 8, -2);
+        if (style.compact) style.below(controls, arm, 0, 48);
+        else style.below(controls, arm, 8, -2);
     }
 
     void present(AccelerationTimer timer, Target target, RunHistory.Capture attempt, long previousMs, long now) {
@@ -149,8 +217,8 @@ final class AccelerationPanel extends LinearLayout {
         Unit unit = target.distance() ? speedUnit : target == Target.KMH_100 ? Unit.KMH : Unit.MPH;
         boolean available = !Float.isNaN(kmhReading);
         boolean complete = timer.phase() == AccelerationTimer.Phase.COMPLETE;
-        text(speed, unit.displayWithUnit(kmhReading));
-        text(last, DashTime.seconds(previousMs));
+        reading(speed, SPEED_LABEL, unit.displayWithUnit(kmhReading));
+        reading(last, LAST_LABEL, DashTime.seconds(previousMs));
         text(clock, DashTime.seconds(timer.elapsedMs(now)));
         splitRow.setVisibility(target.distance() ? VISIBLE : GONE);
         if (target.distance()) {
@@ -199,9 +267,16 @@ final class AccelerationPanel extends LinearLayout {
         if (!TextUtils.equals(view.getText(), value)) view.setText(value);
     }
 
-    private static void splitText(TextView view, String label, String value) {
+    private void reading(TextView view, String label, String value) {
+        if (TextUtils.equals(view.getText(), value)) return;
+        if (style.compact) splitText(view, label, value);
+        else view.setText(value);
+    }
+
+    private void splitText(TextView view, String label, String value) {
         text(view, value);
-        String description = label + ": " + value;
+        String spoken = style.compact && PerformanceTelemetry.UNAVAILABLE.equals(value) ? "unavailable" : value;
+        String description = label + ": " + spoken;
         if (!TextUtils.equals(view.getContentDescription(), description)) view.setContentDescription(description);
     }
 

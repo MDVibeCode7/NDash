@@ -32,6 +32,17 @@ final class TemperatureSamples {
         return new TemperatureSamples(now, oil.accept(frame.get(Metric.OIL_TEMP), now), coolant.accept(frame.get(Metric.COOLANT_TEMP), now));
     }
 
+    // These snapshots are never handed to the factory receiver or retained after adapter loss.
+    static TemperatureSamples fromAdapter(float oil, long oilAt, float coolant, long coolantAt) {
+        return new TemperatureSamples(-1, Reading.EMPTY.accept(oil, oilAt), Reading.EMPTY.accept(coolant, coolantAt));
+    }
+
+    TemperatureSamples fillMissing(TemperatureSamples adapter, long now) {
+        Reading a = oil.state(now) != State.LIVE && adapter.oil.state(now) == State.LIVE ? adapter.oil : oil;
+        Reading b = coolant.state(now) != State.LIVE && adapter.coolant.state(now) == State.LIVE ? adapter.coolant : coolant;
+        return a == oil && b == coolant ? this : new TemperatureSamples(-1, a, b);
+    }
+
     Reading forMetric(Metric metric) {
         if (metric == Metric.OIL_TEMP) return oil;
         if (metric == Metric.COOLANT_TEMP) return coolant;

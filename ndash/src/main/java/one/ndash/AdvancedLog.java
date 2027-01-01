@@ -63,6 +63,7 @@ final class AdvancedLog {
     private String inventory, deepInventory;
     private CaptureCandidates candidates;
     private volatile boolean sealed;
+    final DiagSurvey survey;
     private Frame power = EMPTY, temperature = EMPTY, chassis = EMPTY;
     private long powerAt = -1, gearAt = -1, tempAt = -1, chassisAt = -1, modeAt = -1, last = -1;
     private long gearHistoryAt = -1;
@@ -78,7 +79,8 @@ final class AdvancedLog {
     AdvancedLog(long start, boolean matched, OctaneEvidence.Phase phase, OctaneEvidence.DriveModeNote mode,
                 OctaneEvidence.CalibrationNote calibration, String appPackage, int appBuild,
                 GearFeedback.Transmission choice, String product, String build, UnifiedEvidence.Device device,
-                GearFeedback.FactoryInput factoryInput) {
+                GearFeedback.FactoryInput factoryInput, DiagSurvey survey) {
+        this.survey = survey;
         this.start = start;
         this.factoryInput = factoryInput;
         this.matched = matched;
@@ -92,9 +94,10 @@ final class AdvancedLog {
     }
 
     boolean manual() { return choice == GearFeedback.Transmission.MANUAL; }
+    static boolean isV10(String s) { return s != null && s.startsWith(DiagReport.HEADER); }
     static boolean isV9(String s) { return s != null && s.startsWith(HEADER); }
     static boolean isV8(String s) { return s != null && s.startsWith(V8_HEADER); }
-    static boolean hasDeep(String s) { return isV9(s) || isV8(s); }
+    static boolean hasDeep(String s) { return isV10(s) || isV9(s) || isV8(s); }
     static boolean isV7(String s) { return s != null && s.startsWith(V7_HEADER); }
     static boolean hasDiscovery(String s) { return hasDeep(s) || isV7(s); }
     static boolean isUnified(String s) { return hasDiscovery(s) || s != null && s.startsWith(V6_HEADER); }
@@ -111,6 +114,7 @@ final class AdvancedLog {
     private static boolean hasCoverage(String s) { return hasEvidence(s) || s.startsWith(V4_HEADER); }
     private static boolean hasTrace(String s) { return hasCoverage(s) || s.startsWith(V3_HEADER); }
     static boolean complete(String s) {
+        if (isV10(s)) return DiagReport.complete(s);
         if (!isReport(s)) return false;
         if (!isV9(s) && ComparisonEvidence.present(s)) return false;
         if (!hasDeep(s) && (s.contains("\n# Deep signal discovery:") || s.contains("\ndeep_") || s.contains("\n# deep_")
@@ -166,7 +170,9 @@ final class AdvancedLog {
         return issues;
     }
     static String summary(String report) {
-        return (isV9(report) ? ComparisonEvidence.summary(report) : "")
+        boolean comparison = isV10(report) || isV9(report);
+        return (isV10(report) ? DiagReport.summary(report) : "")
+                + (comparison ? ComparisonEvidence.summary(report) : "")
                 + (hasDeep(report) ? SignalActivity.summary(report) + powerIssues(report) + deepSummary(report) : "")
                 + (hasDiscovery(report) ? "Signal discovery: " + value(report, "discovery_interfaces") + " interfaces visible · "
                 + value(report,"discovery_rows") + " names · " + value(report,"discovery_omitted") + " omitted\n"
@@ -175,14 +181,14 @@ final class AdvancedLog {
                 + value(report, "rows") + " samples  ·  " + value(report, "power_callbacks") + " power / "
                 + value(report, "gear_callbacks") + " gear callbacks\nFresh speed: " + value(report, "speed_rows")
                 + " rows  ·  RPM: " + value(report, "rpm_rows") + " rows  ·  Faults not checked"
-                + (hasHistory(report) ? (isV9(report) ? "\nV9  ·  " : isV8(report) ? "\nV8  ·  " : isV7(report) ? "\nV7  ·  " : isUnified(report) ? "\nV6  ·  " : report.startsWith(V5_HEADER) ? "\nV5  ·  " : report.startsWith(V4_HEADER) ? "\nV4  ·  "
+                + (hasHistory(report) ? (isV10(report) ? "\nV10  ·  " : isV9(report) ? "\nV9  ·  " : isV8(report) ? "\nV8  ·  " : isV7(report) ? "\nV7  ·  " : isUnified(report) ? "\nV6  ·  " : report.startsWith(V5_HEADER) ? "\nV5  ·  " : report.startsWith(V4_HEADER) ? "\nV4  ·  "
                 : report.startsWith(V3_HEADER) ? "\nV3  ·  " : "\nV2  ·  ") + value(report, "mode_events") + " mode events  ·  "
                 + value(report, "display_rows") + " selector samples" : "")
                 + (hasCoverage(report) ? "\nValid oil / coolant: " + value(report,"oil_valid") + " / " + value(report,"coolant_valid")
                 + "  ·  Both missing in " + value(report,"thermal_neither") + " thermal callbacks"
                 + "\nGear packets (19 / 41 / other): " + value(report,"gear_19") + " / " + value(report,"gear_41")
                 + " / " + value(report,"gear_other")
-                + (isV9(report) ? "\nZero selector at raw speed > 0 km/h (distinct fresh polls): " : "  ·  Zero selector while moving: ")
+                + (comparison ? "\nZero selector at raw speed > 0 km/h (distinct fresh polls): " : "  ·  Zero selector while moving: ")
                 + value(report,"moving_selector_zero") : "")
                 + (isUnified(report) ? "\nGear detail: " + value(report, "gear_detail_rows") + " rows ("
                 + value(report, "gear_evidence") + ")  ·  6MT raw candidates: " + value(report, "manual_b4_rows") : "")
@@ -292,7 +298,10 @@ final class AdvancedLog {
                 + "\nlistener_events_omitted=" + trailOmitted + "\nlistener_events_ms=" + listenerTrail + "\n";
     }
 
-    void seal() { sealed = true; }
+    void seal() {
+        sealed = true;
+        if (survey != null) survey.close();
+    }
     boolean full() { return modeCount >= MODE_LIMIT; }
     boolean expired(long now) { return now - start >= LIMIT_MS; }
     private boolean accepts(long at) { return !sealed && at > start && !expired(at); }
@@ -707,6 +716,6 @@ final class AdvancedLog {
         rounds.appendActivity(out, start, duration);
         coverage.appendActivity(out, duration);
         comparison.appendTo(out, duration);
-        return out.append(FOOT).toString();
+        return survey == null ? out.append(FOOT).toString() : survey.finish(out, now);
     }
 }

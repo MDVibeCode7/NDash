@@ -117,7 +117,7 @@ final class HeaderArtwork {
 
     static final class SettingsGear extends ImageButton {
         private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path gear = new Path();
+        private final Path gear = gearPath();
         private final float size;
 
         SettingsGear(Context context, DashStyle style) {
@@ -125,20 +125,25 @@ final class HeaderArtwork {
             size = style.dp(29);
             ink.setColor(style.theme.text);
             setContentDescription("Settings");
+        }
+
+        static Path gearPath() {
+            Path gear = new Path();
             for (int tooth = 0; tooth < 8; tooth++) {
                 float middle = tooth * 45;
-                corner(middle - 22.5f, 8.6f, tooth == 0);
-                corner(middle - 13, 8.6f, false);
-                corner(middle - 10, 12, false);
-                corner(middle + 10, 12, false);
-                corner(middle + 13, 8.6f, false);
+                corner(gear,middle - 22.5f, 8.6f, tooth == 0);
+                corner(gear,middle - 13, 8.6f, false);
+                corner(gear,middle - 10, 12, false);
+                corner(gear,middle + 10, 12, false);
+                corner(gear,middle + 13, 8.6f, false);
             }
             gear.close();
             gear.addCircle(0, 0, 4.2f, Path.Direction.CW);
             gear.setFillType(Path.FillType.EVEN_ODD);
+            return gear;
         }
 
-        private void corner(float degrees, float radius, boolean first) {
+        private static void corner(Path gear, float degrees, float radius, boolean first) {
             double angle = Math.toRadians(degrees);
             float x = (float) Math.cos(angle) * radius;
             float y = (float) Math.sin(angle) * radius;

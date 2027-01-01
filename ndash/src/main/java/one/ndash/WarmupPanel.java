@@ -20,7 +20,7 @@ final class WarmupPanel extends LinearLayout {
         setOrientation(VERTICAL);
         this.history = history;
         style.below(this, style.title("LIVE TEMPERATURES", 19), 0, -2);
-        style.below(this, style.label("Factory readings and trends, not a ready-to-drive indicator.", 15, style.theme.dim), 3, -2);
+        style.below(this, style.label("Live readings and trends, not a ready-to-drive indicator.", 15, style.theme.dim), 3, -2);
         oil = new Temperature(context, style, units.get(Metric.OIL_TEMP), history, Metric.OIL_TEMP, "Engine oil", narrow);
         coolant = new Temperature(context, style, units.get(Metric.COOLANT_TEMP), history, Metric.COOLANT_TEMP, "Coolant", narrow);
         LinearLayout row = style.row();

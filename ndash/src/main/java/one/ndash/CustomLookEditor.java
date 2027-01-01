@@ -34,9 +34,9 @@ final class CustomLookEditor extends LinearLayout {
 
     interface ChooseBase { void choose(CustomLookEditor editor); }
 
-    CustomLookEditor(Context context, boolean narrow, int redlineRpm, CustomLook initial, ChooseBase chooseBase) {
+    CustomLookEditor(Context context, DashStyle style, boolean narrow, int redlineRpm, CustomLook initial, ChooseBase chooseBase) {
         super(context);
-        controls = new DashStyle(context, DashboardTheme.CARBON, redlineRpm);
+        controls = style;
         this.redlineRpm = redlineRpm;
         draft = initial;
         setOrientation(narrow ? VERTICAL : HORIZONTAL);
@@ -89,6 +89,7 @@ final class CustomLookEditor extends LinearLayout {
             component.setWidth(controls.dp(48));
             controls.beside(row, component, 0);
             SeekBar slider = new SeekBar(context);
+            ThemeControls.slider(slider, controls);
             sliders[i] = slider;
             slider.setMax(255);
             slider.setKeyProgressIncrement(1);
@@ -132,7 +133,7 @@ final class CustomLookEditor extends LinearLayout {
         DashboardPalette p = draft.palette();
         int chosen = pickerColor();
         int shown = channel == Channel.BACKGROUND ? p.background : channel == Channel.ACCENT ? p.accent : p.panel;
-        base.setText("Base: " + draft.preset.title + "  ▾");
+        base.setText("Reset defaults: " + draft.preset.title + "  ▾");
         String selected = "#" + CustomLook.hex(chosen);
         hex.setText(chosen == shown ? (channel == Channel.PANEL && !draft.overridden(channel) ? "Automatic panel · " : "Color · ") + selected
                 : selected + "  ·  Display #" + CustomLook.hex(shown) + " for contrast");

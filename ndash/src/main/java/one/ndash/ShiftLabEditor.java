@@ -133,6 +133,7 @@ final class ShiftLabEditor extends LinearLayout {
             style.below(container, label, 0, -2);
             LinearLayout steps = style.row();
             slider = new SeekBar(context);
+            ThemeControls.slider(slider, style);
             slider.setContentDescription(title + " RPM slider");
             slider.setMax(ShiftLab.STEPS);
             slider.setKeyProgressIncrement(1);

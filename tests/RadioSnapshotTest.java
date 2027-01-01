@@ -33,6 +33,21 @@ public final class RadioSnapshotTest {
         }
     }
 
+    private static void coldOilReminder() throws Exception {
+        String key = "coldOilReminder";
+        Map<String,Object> settings = new LinkedHashMap<>();
+        for (boolean enabled : new boolean[]{true, false}) {
+            settings.put(key, enabled);
+            byte[] saved = RadioSnapshot.write(settings);
+            check(saved != null, "cold oil reminder alone must create a backup");
+            check(settings.equals(RadioSnapshot.read(saved)), "restore cold oil reminder: " + enabled);
+        }
+        check(RadioSnapshot.includes(key), "changing the reminder must trigger a backup");
+        settings.put(key, "false");
+        try { RadioSnapshot.write(settings); throw new AssertionError("saved a non-boolean reminder"); }
+        catch (IOException expected) { }
+    }
+
     public static void main(String[] args) throws Exception {
         Map<String,Object> settings = new LinkedHashMap<>();
         for (String key : new String[]{"driveModeClock", "driveModeTheme", "driveModeBadge", "dashboard.buttons.hidden.v1", "mydash.enabled.v1", "look.custom.active"}) settings.put(key, true);
@@ -57,6 +72,7 @@ public final class RadioSnapshotTest {
             try {RadioSnapshot.write(input);throw new AssertionError("saved invalid preference");} catch (IOException expected) { }
         }
         canvasAndGarage();
+        coldOilReminder();
         System.out.println("PASS: radio snapshot allowlist, Unicode, empty, tampering, type and size bounds.");
     }
 }

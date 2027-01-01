@@ -16,10 +16,11 @@ final class RadioSnapshot {
     private static final int MAX_BYTES = 32768;
     private static final Map<String,Class<?>> TYPES = new TreeMap<>();
     static {
-        for (String key : new String[]{"theme", "home.layout.v1", "live.graph.window.v1", "mydash.layout.v1", DashboardPages.KEY,
+        for (String key : new String[]{InstrumentStyle.KEY, "theme", "home.layout.v1", "live.graph.window.v1", "mydash.layout.v1", DashboardPages.KEY,
                 GarageProfiles.PREF, CustomLook.PREF_LOOK, ShiftLab.PREF, ShiftLab.LEGACY_LIGHT, ShiftLab.LEGACY_MODE})
             TYPES.put(key, String.class);
-        for (String key : new String[]{"driveModeClock", DriveModeLink.BADGE, DriveModeLink.AUTO,
+        for (String key : new String[]{InstrumentStyle.COLORS, InstrumentStyle.FACES, "coldOilReminder",
+                "driveModeClock", DriveModeLink.BADGE, DriveModeLink.AUTO,
                 "dashboard.buttons.hidden.v1", "mydash.enabled.v1", CustomLook.PREF_ACTIVE}) TYPES.put(key, Boolean.class);
         TYPES.put(RpmRedline.PREF, Integer.class);
         TYPES.put("mydash.steering.direction.v1", Integer.class);

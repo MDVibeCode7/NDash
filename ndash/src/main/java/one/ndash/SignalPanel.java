@@ -34,7 +34,7 @@ final class SignalPanel extends LinearLayout {
         setOrientation(VERTICAL);
         feed = style.label("Checking factory feeds…", 15, style.theme.dim);
         Button boost = style.button("Compare boost from a log  ›", v -> goToLogs.run());
-        Button gear = style.button("Advanced Logs V9  ›", v -> advancedLogs.run());
+        Button gear = style.button("Advanced Logs V10  ›", v -> advancedLogs.run());
         if (narrow) {
             style.below(this, feed, 0, -2);
             style.below(this, boost, 5, -2);
