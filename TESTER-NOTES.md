@@ -1,8 +1,12 @@
-# NDash 1.0.0 · Build 63 · Parked checks
+# NDash 1.0.1 · Build 64 · Parked checks
 
 Use the signed USB installer. Before updating, export important data and verify your existing backup. Leave an existing helper installed during migration.
 
-**Change Logs:** Check a retained update and an actual dashboard recovery separately from a first installation. While safely parked, verify **Scan me for change logs** and the exact address `https://ndash.ca/changelog` using a phone. The website rolls out separately. [GitHub changelog](https://github.com/MDVibeCode7/NDash/blob/v1.0.0/CHANGELOG.md). Tap **Okay**, reopen and confirm the prompt stays closed. Revisit it in **Settings → General**. On a fresh install with no backup, expect Welcome, not the update page.
+**Change Logs:** Check a retained update and an actual dashboard recovery separately from a first installation. While safely parked, verify **Scan me for change logs** and the exact address `https://ndash.ca/changelog` using a phone. [GitHub changelog](https://github.com/MDVibeCode7/NDash/blob/v1.0.1/CHANGELOG.md). Tap **Okay**, reopen and confirm the prompt stays closed. Revisit it in **Settings → General**. On a fresh install with no backup, expect Welcome, not the update page.
+
+**Build 64:** In Settings, check that **Current** names your active Community theme. Under **Official**, choose a different design and use **Apply built-in** without a reset. Confirm that downloads and favourites are still there. If a Cold oil reminder appears while browsing, check that the warning remains visible and the same tab, page and preview return while Park stays confirmed. A new tap must be required after the interruption.
+
+**G-force:** With a fresh zero speed reading, check the live G values and **Diagnostics → Signal check**. The values should be blank, without clearing peaks or historical graphs. Stale or unavailable speed alone should not trigger this behaviour.
 
 **Themes & Colors:** Look through Official, heart a theme on a later page and preview all three layouts. Enlarge and Back should retain the page. Check Custom Look below the cards. While parked, sync Community over Wi-Fi. Check new and saved designs, preview and download without changing the dashboard. Verify mixed Favourites, then go offline and apply from Downloaded. Remove the download: the active dashboard should stay. Revert explicitly. No Studio account is required on the radio.
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="one.ndash" android:versionCode="63" android:versionName="1.0.0">
+    package="one.ndash" android:versionCode="64" android:versionName="1.0.1">
     <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19" />
     <!-- The factory path does not use either transport; only already paired Classic devices. -->
     <uses-permission android:name="android.permission.INTERNET" />

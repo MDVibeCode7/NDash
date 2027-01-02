@@ -4,13 +4,13 @@
 | --- | --- |
 | Package | NDash |
 | ID | `one.ndash` |
-| Version | `1.0.0` (Android build 63) |
+| Version | `1.0.1` (Android build 64) |
 | Short description | Read-only performance gauges, drag timing and logs |
 | Repository | `https://github.com/MDVibeCode7/NDash` |
 | OS / vehicle filters | `os=any`, `models=any` |
-| Store upload | `one.ndash-1.0.0-nemesis-package.zip` |
+| Store upload | `one.ndash-1.0.1-nemesis-package.zip` |
 | Store icon | `icon.png` embedded in the inner ZIP, declared as `favicon=icon.png` in descriptor `version=1.2`.[1] |
-| Parked USB test | `one.ndash-1.0.0-nemesis-usb.zip` |
+| Parked USB test | `one.ndash-1.0.1-nemesis-usb.zip` |
 
 ### Before submitting
 
@@ -20,7 +20,7 @@
 - [ ] Use the matching signed APK, source, and checksum from the prepared asset set. The listing icon is in the inner ZIP itself. Confirm the repository and releases are accessible if publishing; do not upload the USB wrapper or the source ZIP to the Store.
 - [ ] After publication is approved and if the package is already listed, use **Submit new version** on the existing `one.ndash` listing in [the Store portal](https://portal.xwtk.cloud/nemesis/). Upload the inner ZIP unchanged. The existing version remains listed until the new version is approved.[2]
 
-GitHub release publication and NEMESIS Store approval are separate. Neither is implied by passing off-car tests. Use the inner ZIP from [v1.0.0](https://github.com/MDVibeCode7/NDash/releases/tag/v1.0.0) for this build.
+GitHub release publication and NEMESIS Store approval are separate. Neither is implied by passing off-car tests. Use the inner ZIP from [v1.0.1](https://github.com/MDVibeCode7/NDash/releases/tag/v1.0.1) for this build.
 
 ## Sources
 

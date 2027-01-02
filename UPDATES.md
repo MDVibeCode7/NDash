@@ -1,18 +1,18 @@
-# Keep your NDash dashboard · 1.0.0 (Build 63)
+# Keep your NDash dashboard · 1.0.1 (Build 64)
 
 **One app is enough on a compatible NEMESIS 1.18+ installation.** Automatic backup in NDash is optional. It uses the package settings feature introduced in NEMESIS 1.18.0.[1] Back up before updating and check the restored settings while parked. An Android emulator test does not establish retention through NEMESIS Manager.
 
 Community designs are separate. Favourites, the catalogue, its disposable thumbnails, saved designs and the active artwork are local app data, not Garage or automatic backup settings. Keep the original design in Studio or as a private export. An uninstall can remove local downloads; approved designs can be downloaded again while listed.
 
-## Before the first update
+## Before you update
 
 - Keep any working **NDash Settings** helper installed for now. On your old version, verify its saved status if you use it. Removing it deletes its private backup.[6]
-- Export anything important separately, including available Look and My Dash presets, drives, runs and reports. Record other choices you would miss. A Manager update can uninstall the previous APK and erase Android app data.[3] Build 63 cannot recover settings the earlier version never saved.
+- Export anything important separately, including available Look and My Dash presets, drives, runs and reports. Record other choices you would miss. A Manager update can uninstall the previous APK and erase Android app data.[3] Build 64 cannot recover settings the earlier version never saved.
 - Use a compatible **update**, not a separate uninstall. NEMESIS carries forward changed package settings that still fit. Explicit package removal deletes them.[2][5] A standalone APK or older Manager may not supply the settings store. A direct Android replacement can retain app data but does not test Manager migration.
 
-## A separate USB copy in Build 63
+## A separate USB copy in 1.0.0 and later
 
-**This option is for future updates.** An older build without this menu cannot make a `.ndashbackup` file. Keep your existing backup and exports for the first upgrade. Do not uninstall to test a restore.
+**Upgrading from 1.0.0? Use this option before installing 1.0.1.** An older build without this menu cannot make a `.ndashbackup` file. Keep your existing backup and exports for the first upgrade. Do not uninstall to test a restore.
 
 1. Stop recording. Stay stopped in factory Park, with NDash in front and one USB drive connected. If your radio cannot confirm Park and zero speed together, the transfer is unavailable. This includes a 6MT without a Park signal. A handbrake, manual gear opt-in or OBD speed cannot substitute.
 2. Open **Settings → General → USB backup & restore → Back up to USB**. Wait for **Verified on USB** and note the path. Each save creates a new file at the USB root or in the app’s `Android/data/one.ndash/files` folder on that drive. Copy it somewhere safe before updating, particularly if it’s under `Android/data`. Insertion alone does nothing.
@@ -28,7 +28,7 @@ The USB file includes supported display settings, Street and My Dash layouts, V2
 
 1. With the car safely parked, check the dashboard is the one you want to keep. After **Welcome → My Dash → Pages → Finish**, choose **Turn on** or **Not now**. Skipping setup does not opt you in. Existing users can go straight to **Settings → General → Automatic backup → Turn on automatic backup**.
 2. **Other apps on this radio can read the backup, including Garage profile names.** Hidden package values are not private.[2][8] Use non-personal names, or leave this option off. No cloud account, USB or companion is needed to save changes.
-3. Wait for **On · saved on this radio**. Change one setting, then check the status again before your next update. NDash saves supported changes automatically and checks the result. There is no separate Save step on the Build 63 package.
+3. Wait for **On · saved on this radio**. Change one setting, then check the status again before your next update. NDash saves supported changes automatically and checks the result. There is no separate Save step on the NDash package.
 4. After a compatible update, open NDash and compare your start page, canvas, colours, Garage and units. A valid full backup restores automatically on clean data and continues saving. If you started editing setup before the backup arrived, **Finish → Restore** uses the backup instead of the draft. **Use new setup** keeps the earlier copy protected. A manual replacement in General needs confirmation.
 
 ## What automatic backup restores

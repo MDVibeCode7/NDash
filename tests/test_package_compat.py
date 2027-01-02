@@ -26,8 +26,8 @@ def verify(raw):
     assert meta["os"] == "any", "Use NEMESIS's literal os=any"
     assert meta["models"] == "any", "Use NEMESIS's literal models=any"
     assert meta["id"] == APP and meta["type"] == "application" and meta["name"] == "NDash", "Expected regular NDash installer"
-    assert meta["package-version"] == "1.0.0", "Distinguish this update from its previous installable version"
-    assert meta["changelog"] == "Build 63: USB backups, refreshed setup and Change Logs"
+    assert meta["package-version"] == "1.0.1", "Distinguish this update from its previous installable version"
+    assert meta["changelog"] == "Build 64: faster theme gallery, direct switching and G fixes"
     assert all(s in meta["detailed-desc"] for s in ("Shift Lab", "Garage", "My Dash 2.0", "Share a Look", "Advanced Logs V10"))
     for key, limit in {"short-desc": 64, "changelog": 64, "detailed-desc": 256}.items():
         assert 0 < len(meta[key].encode("ascii")) <= limit, f"Invalid NEMESIS {key} length"
@@ -61,8 +61,8 @@ if __name__ == "__main__":
             "android.permission.INTERNET"], "Only adapter transports and the Wi-Fi state check for Community"
         assert any(t.get(android + "name") == "android.hardware.bluetooth" and t.get(android + "required") == "false"
                    for t in manifest.findall("uses-feature")), "Bluetooth must not become a device requirement"
-        assert manifest.get(android + "versionCode") == "63", "Expected Android build 63"
-        assert manifest.get(android + "versionName") == "1.0.0", "Expected NDash 1.0.0"
+        assert manifest.get(android + "versionCode") == "64", "Expected Android build 64"
+        assert manifest.get(android + "versionName") == "1.0.1", "Expected NDash 1.0.1"
         verify((PACKAGING / "NEMESIS.data").read_bytes())
         verify_icon((PACKAGING / FAVICON).read_bytes())
     print("PASS: app-only NEMESIS descriptor 1.2, valid embedded Store icon, unchanged filters and dependency conflict.")

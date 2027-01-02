@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.1 · Android build 64 · Public release
+
+### Themes & Colors
+
+- **Open the gallery faster.** Official cards load lightweight previews. Tap one to see the full design with your dashboard layout. The artwork hasn’t changed.
+- **See the active theme.** The **Current** label in Settings now shows the name of your Community theme instead of the last built-in design you used.
+- **Switch directly to a built-in theme.** While parked, choose a design under **Official** and tap **Apply built-in**. No reset needed. Your downloads and favourites stay in place.
+- **Keep your place during a Cold oil reminder.** The warning still appears. If Park stays confirmed through a brief interruption, NDash keeps your tab, page and preview. It checks for a fresh stop in Park before accepting a change.
+
+### Live G-force
+
+- Live lateral, longitudinal and combined G readings go blank when a fresh speed reading confirms a stop. This includes **Signal check**. Real zeroes still show while moving. Peaks, graph history and recordings are unchanged.
+
+**Before updating:** NEMESIS Manager can erase app data. Back up first and export important reports separately. [Upgrade guide](UPDATES.md) · [Verify the download](VERIFY.md).
+
 ## 1.0.0 · Android build 63 · Public release
 
 First public update since 0.4.12. The 0.5.x notes below trace the changes included in 1.0.0, not separate public downloads.

@@ -17,6 +17,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import one.ndash.PerformanceTelemetry.FactoryChannel;
 import one.ndash.PerformanceTelemetry.Frame;
@@ -30,6 +31,10 @@ final class FactoryTelemetryFeed {
     interface Dashboard { boolean active(); }
     private static final long TIMEOUT_MS = 1500;
     private static final int SELECTOR_HISTORY_LIMIT = 6;
+
+    // Order the start of a speed/Park round against UI events, even within one millisecond.
+    private static final AtomicLong ROUNDS_STARTED = new AtomicLong();
+    static long lastRoundStarted() { return ROUNDS_STARTED.get(); }
 
     // A stuck vendor call must not accumulate queued reads, even if the page is reopened.
     private static final Executor WORKER = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
@@ -232,7 +237,7 @@ final class FactoryTelemetryFeed {
     }
 
     static final class SelectorBatteryDetails {
-        final long observedAt;
+        final long round, observedAt;
         final Frame frame;
         final FactoryGetter.Sample selector, park, battery, handbrake;
         final FactoryGetter.Status pedal, brake, steering;
@@ -246,6 +251,13 @@ final class FactoryTelemetryFeed {
         SelectorBatteryDetails(long observedAt, Frame frame, FactoryGetter.Sample selector, FactoryGetter.Sample park,
                                FactoryGetter.Sample battery, FactoryGetter.Sample handbrake, FactoryGetter.Status pedal,
                                FactoryGetter.Status brake, FactoryGetter.Status steering) {
+            this(ROUNDS_STARTED.incrementAndGet(), observedAt, frame, selector, park, battery, handbrake, pedal, brake, steering);
+        }
+
+        private SelectorBatteryDetails(long round, long observedAt, Frame frame, FactoryGetter.Sample selector,
+                                       FactoryGetter.Sample park, FactoryGetter.Sample battery, FactoryGetter.Sample handbrake,
+                                       FactoryGetter.Status pedal, FactoryGetter.Status brake, FactoryGetter.Status steering) {
+            this.round = round;
             this.handbrake = handbrake;
             this.pedal = pedal;
             this.brake = brake;
@@ -408,6 +420,7 @@ final class FactoryTelemetryFeed {
         }
 
         Observation read(boolean readHandbrake) throws Unavailable {
+            long round = ROUNDS_STARTED.incrementAndGet();
             float speed = readKmh();
             // Local observation time, not a sensor timestamp. Do not count time
             // spent on the optional getters or on delivering the reading to the UI.
@@ -432,7 +445,7 @@ final class FactoryTelemetryFeed {
             // Never put the lever in the selector, foot brake, recorded frame or Park result.
             FactoryGetter.Sample handbrake = readHandbrake && speed == 0f && selector.raw == 0 && verifiedPark.raw != 1
                     ? park.readHandbrake(observedAt) : SKIPPED;
-            SelectorBatteryDetails details = new SelectorBatteryDetails(observedAt, frame, selector, verifiedPark, battery,
+            SelectorBatteryDetails details = new SelectorBatteryDetails(round, observedAt, frame, selector, verifiedPark, battery,
                     handbrake, pedal, brake, steering);
             return new Observation(frame, observedAt, details);
         }

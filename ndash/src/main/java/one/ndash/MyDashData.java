@@ -85,6 +85,13 @@ final class MyDashData {
             }
             values[i] = x;
         }
+        // The trace and extrema above retain the measured axes. Only the live
+        // digits and scope are blank when the current speed confirms a stop.
+        if (fresh.stoppedForGDisplay()) {
+            values[Gauge.LAT_G.ordinal()] = MISSING;
+            values[Gauge.LONG_G.ordinal()] = MISSING;
+            values[Gauge.COMBINED_G.ordinal()] = MISSING;
+        }
         if (sample) {
             // The newest estimated point leaves the ring after SAMPLES more writes, including gaps.
             boostTraceRemaining = boostEstimated ? SAMPLES : Math.max(0, boostTraceRemaining - 1);

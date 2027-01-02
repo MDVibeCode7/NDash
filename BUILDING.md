@@ -1,4 +1,4 @@
-# Build and verify NDash 1.0.0
+# Build and verify NDash 1.0.1
 
 This is the source for the read-only NDash app (`one.ndash`). See the [README](README.md#compatibility-and-testing) for vehicle compatibility and test status. No N Glow code, retired lighting experiments, signing material, or Hyundai binaries are needed to build this tree.
 
@@ -24,11 +24,11 @@ The JVM suites run without an Android device or vehicle. The [OBD](OBD.md) check
 
 The Python checks cover Android and NEMESIS versions and filters, the app-only descriptor with 14 empty hidden keys, listing icon, unified logs, My Dash, parking-brake indicator, header, gauge captions, 6MT opt-in and gear text. They also simulate normal and denied Exit calls and reopen a drive log to verify the first charge reading. These are host tests, not Android window tests.
 
-The last command builds `build/NDash-1.0.0-unsigned.apk`; it does not sign or install it. The hand-written OEM declarations in `ndash/src/compile-stubs/` are compile-time only. The real optional interfaces are supplied by the head unit at runtime, not bundled into the APK.
+The last command builds `build/NDash-1.0.1-unsigned.apk`; it does not sign or install it. The hand-written OEM declarations in `ndash/src/compile-stubs/` are compile-time only. The real optional interfaces are supplied by the head unit at runtime, not bundled into the APK.
 
-Check the six compiled launcher icons with `python3 tests/test_launcher_icons.py /path/to/build-tools/35.0.0/aapt build/NDash-1.0.0-unsigned.apk`. The PNGs are included; building the APK does not need image tools. To regenerate the icons after editing the [SVG master](docs/branding/ndash-icon.svg), use the optional `scripts/render-icons.py` with CairoSVG 2.9.1 (and its Cairo library) and Pillow 13.0.0.
+Check the six compiled launcher icons with `python3 tests/test_launcher_icons.py /path/to/build-tools/35.0.0/aapt build/NDash-1.0.1-unsigned.apk`. The PNGs are included; building the APK does not need image tools. To regenerate the icons after editing the [SVG master](docs/branding/ndash-icon.svg), use the optional `scripts/render-icons.py` with CairoSVG 2.9.1 (and its Cairo library) and Pillow 13.0.0.
 
-## Community data in Build 63
+## Community data in Build 64
 
 The optional menu skin is local to the active Freeform V3 revision. Only an opted-in active record adds the `MNU3` marker before the positive body length, published in the same guarded rename. The download, index, canonical theme, Studio schema, display backup and preferences are unchanged. Older records have no marker and keep native colours. A pre-62 reader will reject a marked active record; choose **Keep my colours** and apply before reverting to an older reader.
 
@@ -44,10 +44,10 @@ Only the designated QA emulator is provisioned for this: an empty `.community-te
 
 ## Compare against a matching signed build
 
-Use the [v1.0.0 source](https://github.com/MDVibeCode7/NDash/tree/v1.0.0) and the [verified signed release APK](VERIFY.md) for Android build 63.
+Use the [v1.0.1 source](https://github.com/MDVibeCode7/NDash/tree/v1.0.1) and the [verified signed release APK](VERIFY.md) for Android build 64.
 
 ```sh
-python3 scripts/verify-apk.py build/NDash-1.0.0-unsigned.apk /path/to/NDash-1.0.0.apk
+python3 scripts/verify-apk.py build/NDash-1.0.1-unsigned.apk /path/to/NDash-1.0.1.apk
 ```
 
 This compares the compiled manifest, DEX code, and resources byte-for-byte. It does not compare the APK signature or ZIP container metadata. Keep using the official signed APK or USB installer for normal installs and upgrades. Re-signing with a different key cannot replace the official APK in place.
@@ -55,8 +55,8 @@ This compares the compiled manifest, DEX code, and resources byte-for-byte. It d
 ## Package an already signed APK
 
 ```sh
-./scripts/package.sh /path/to/signed/NDash-1.0.0.apk
-python3 tests/test_package_compat.py build/bundles/one.ndash-1.0.0-nemesis-package.zip
+./scripts/package.sh /path/to/signed/NDash-1.0.1.apk
+python3 tests/test_package_compat.py build/bundles/one.ndash-1.0.1-nemesis-package.zip
 ```
 
 The packager checks the app ID, version, launch activity, API 19 signature, exact INTERNET + BLUETOOTH + ACCESS_NETWORK_STATE permission list, and embedded icon. It writes the inner NEMESIS package, USB bundle, APK, and SHA-256 manifest under `build/bundles/`; it does not access a signing key. This packages the app for an already configured NEMESIS head unit and does not install or modify firmware.
@@ -67,7 +67,7 @@ Use a dedicated emulator for signed Android checks. Emulator installation and da
 
 ```sh
 python3 tests/test_dashboard_header.py
-python3 tests/test_package_outputs.py /path/to/signed/NDash-1.0.0.apk
+python3 tests/test_package_outputs.py /path/to/signed/NDash-1.0.1.apk
 ./scripts/build-radio.sh
 python3 scripts/verify-apk.py build/NDash-Settings-1.0.0-unsigned.apk /path/to/signed/NDash-Settings-1.0.0.apk
 ./scripts/package-radio.sh /path/to/signed/NDash-Settings-1.0.0.apk

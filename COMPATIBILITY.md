@@ -2,7 +2,7 @@
 
 Read [Keeping your settings](UPDATES.md) before updating. Automatic one-app backup needs the NDash package and a compatible NEMESIS 1.18+ settings store. The separate NDash Settings helper remains optional. App permissions and vehicle support are unchanged.
 
-**1.0.0:** Factory Data is the default. [Optional OBD](OBD.md) (Early testing) checks the actual adapter and the vehicle’s standard Service 01 support instead of assuming a make, model, engine, trim or country. A compatible head unit and connection are still required. No new model or adapter has been confirmed on physical hardware.
+**1.0.1:** Factory Data is the default. [Optional OBD](OBD.md) (Early testing) checks the actual adapter and the vehicle’s standard Service 01 support instead of assuming a make, model, engine, trim or country. A compatible head unit and connection are still required. No new model or adapter has been confirmed on physical hardware.
 
 **Layout from 0.5.1:** Compact layout selection uses Android’s available width and height, not a model or firmware allowlist. It changes presentation only. The Veloster N is a target for parked screen-fit checks, not a newly verified vehicle or signal source. The app still targets API 19.
 

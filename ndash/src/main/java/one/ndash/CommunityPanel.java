@@ -61,6 +61,50 @@ final class CommunityPanel {
     private TextView notice, source;
     private String page = "street";
     CommunityView preview;
+    private Design inspected;
+    private boolean downloaded, menuChoice;
+
+    // Appearance only. Never retain the old window, its Park lease, a pending
+    // operation, or an emulator unlock across a system overlay.
+    static final class Bookmark {
+        final Tab tab;
+        final int offset;
+        final Set<String> added;
+        final Design design;
+        final String page;
+        final boolean saved, menus, enlarged;
+
+        Bookmark(CommunityPanel panel) {
+            tab = panel.tab;
+            offset = panel.offset;
+            added = new HashSet<>(panel.justAdded);
+            design = panel.inspected;
+            page = panel.page;
+            saved = panel.downloaded;
+            menus = panel.menuChoice;
+            enlarged = panel.shelf.enlarged();
+        }
+    }
+
+    Bookmark interrupt(long stoppedAt) {
+        boolean keep = test == null && park == stoppedAt && permittedAt(SystemClock.elapsedRealtime());
+        close();
+        return keep ? new Bookmark(this) : null;
+    }
+
+    void restore(Bookmark place) {
+        if (!current()) return;
+        tab = place.tab;
+        offset = place.offset;
+        justAdded.addAll(place.added);
+        if (place.design == null) {
+            list(guide());
+        } else {
+            page = place.page;
+            detail(place.design,place.saved,place.menus);
+            if (place.enlarged) shelf.zoom(preview,source.getText().toString());
+        }
+    }
 
     CommunityPanel(LinearLayout body, ThemeShelf shelf, Tab start, DashboardUnits units, int redline,
                    CommunityCatalog remote, CommunityLibrary library, Design active, CommunityUnlock.Visit test, Host host) {
@@ -114,6 +158,7 @@ final class CommunityPanel {
         generation++;
         busy = online = openFailed = false;
         preview = null;
+        inspected = null;
         body.removeAllViews();
         if (body.getParent() instanceof ScrollView) ((ScrollView) body.getParent()).scrollTo(0, 0);
     }
@@ -204,7 +249,7 @@ final class CommunityPanel {
 
     private LinearLayout official(AppTheme choice) {
         boolean selected = active == null && host.applied() == choice;
-        return shelf.card(StyleGallery.thumbnail(body.getContext(),host.samples(),choice),
+        return shelf.card(StyleGallery.thumbnail(body.getContext(),host::samples,choice,style.compact),
                 button(choice.title,"Preview " + choice.title,() -> host.official(choice)),"NDash · Official",
                 selected ? "ACTIVE" : "",shelf.heart(ThemeShelf.key(choice),choice.title,() -> list(guide())),selected);
     }
@@ -258,6 +303,9 @@ final class CommunityPanel {
 
     private void detail(Design design, boolean saved, boolean matchMenus) {
         reset();
+        inspected = design;
+        downloaded = saved;
+        menuChoice = matchMenus;
         shelf.detail(test != null);
         boolean small = style.compact, applied = saved && active != null && active.row.matches(design.row);
         LinearLayout row = shelf.row();

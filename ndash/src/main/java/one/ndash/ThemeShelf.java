@@ -162,12 +162,39 @@ final class ThemeShelf {
     Button tabs(Tab current, Actions actions, Button sync, boolean test) {
         title.setText(test ? "Themes & Colors · Emulator test" : "Themes & Colors");
         tabs.removeAllViews();
-        syncSlot.removeAllViews();
-        syncSlot.addView(primary(sync),new LinearLayout.LayoutParams(style.dp(style.compact ? 65 : 122),style.dp(48)));
         syncSlot.setVisibility(View.VISIBLE);
         ((View)tabs.getParent()).setVisibility(View.VISIBLE);
+        return entryButtons(current,actions,sync);
+    }
+
+    // Retire the old touch target, but keep its slot tappable until the next parent layout.
+    static Button replaceEntry(View old, Button fresh) {
+        ViewGroup parent = (ViewGroup)old.getParent();
+        int index = parent.indexOfChild(old);
+        ViewGroup.LayoutParams params = old.getLayoutParams();
+        int left = old.getLeft(), top = old.getTop(), right = old.getRight(), bottom = old.getBottom();
+        boolean laidOut = old.isLaidOut() && right > left && bottom > top;
+        parent.removeViewAt(index);
+        parent.addView(fresh,index,params);
+        if (laidOut && fresh.isAttachedToWindow()) {
+            fresh.measure(View.MeasureSpec.makeMeasureSpec(right - left, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(bottom - top, View.MeasureSpec.EXACTLY));
+            fresh.layout(left,top,right,bottom);
+        }
+        return fresh;
+    }
+
+    // On a Park transition leave the purely local first tab and the pager alone.
+    Button entryButtons(Tab current, Actions actions, Button sync) {
+        boolean keepOfficial = tabs.getChildCount() > 0;
+        if (keepOfficial) replaceEntry(syncSlot.getChildAt(0),primary(sync));
+        else {
+            syncSlot.removeAllViews();
+            syncSlot.addView(primary(sync),new LinearLayout.LayoutParams(style.dp(style.compact ? 65 : 122),style.dp(48)));
+        }
         Button community = null;
         for (Tab tab : Tab.values()) {
+            if (keepOfficial && tab == Tab.OFFICIAL) continue;
             Button pick = button(tab.label,tab == Tab.COMMUNITY ? "Community themes" : tab.label,() -> actions.select(tab));
             pick.setPadding(0,0,0,0);
             pick.setTypeface(StudioFonts.get(context,StudioFonts.COND));
@@ -185,7 +212,8 @@ final class ThemeShelf {
                 line.setBounds(0,0,style.dp(style.compact ? 58 : 102),style.dp(3));
                 pick.setCompoundDrawables(null,null,null,line);
             }
-            if (style.compact) style.share(tabs,pick,tab == Tab.OFFICIAL ? 8 : tab == Tab.DOWNLOADED ? 12 : 11,0,48);
+            if (keepOfficial) replaceEntry(tabs.getChildAt(tab.ordinal()),pick);
+            else if (style.compact) style.share(tabs,pick,tab == Tab.OFFICIAL ? 8 : tab == Tab.DOWNLOADED ? 12 : 11,0,48);
             else {
                 LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(style.dp(tab == Tab.OFFICIAL ? 122 : 158),style.dp(48));
                 p.leftMargin = tab == Tab.OFFICIAL ? 0 : style.dp(12);

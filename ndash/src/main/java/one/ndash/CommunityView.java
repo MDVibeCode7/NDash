@@ -132,18 +132,23 @@ final class CommunityView extends ViewGroup {
 
     void show(Frame fresh, Timeline.Peaks peaks, Readout selector, Sample previewGear,
               String manual, boolean estimate) {
+        show(fresh, fresh, peaks, selector, previewGear, manual, estimate);
+    }
+
+    void show(Frame visible, Frame graphSamples, Timeline.Peaks peaks, Readout selector, Sample previewGear,
+              String manual, boolean estimate) {
         // Mirror SelectorReadout on all pages: even a missing DCT preview vetoes a manual digit.
         Readout gear = MyDashData.displayedSelector(selector, previewGear);
         boolean manualShown = manual != null && selector == Readout.UNAVAILABLE && previewGear == Sample.OFF;
         String label = manualShown ? manual : gear.label;
         String kind = manualShown ? (estimate ? "6MT estimate" : "6MT beta") : gear.dctCaption();
-        painter.update(fresh, peaks, label, kind);
+        painter.update(visible, graphSamples, peaks, label, kind);
         boolean graph = !manualShown && (previewGear == Sample.OFF ||
                 (selector != Readout.UNAVAILABLE && previewGear.readout == selector));
         for (int i = 0; i < targets; i++) {
             Target target = (Target) getChildAt(i);
             if (target.metric == Metric.GEAR_SELECTOR) target.gear(label, kind, graph);
-            else if (target.metric != null) target.reading(fresh, peaks);
+            else if (target.metric != null) target.reading(visible, peaks);
         }
         ready = true;
         invalidate();

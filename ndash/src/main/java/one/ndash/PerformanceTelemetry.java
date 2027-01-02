@@ -157,6 +157,18 @@ final class PerformanceTelemetry {
             return copy;
         }
 
+        // Display policy only. Unknown speed is not evidence of a stop or Park.
+        boolean stoppedForGDisplay() { return get(Metric.SPEED) == 0f; }
+
+        Frame withoutGForce() {
+            if (Float.isNaN(get(Metric.G_LATERAL)) && Float.isNaN(get(Metric.G_LONGITUDINAL))) return this;
+            Frame copy = new Frame();
+            System.arraycopy(values, 0, copy.values, 0, values.length);
+            copy.set(Metric.G_LATERAL, Float.NaN);
+            copy.set(Metric.G_LONGITUDINAL, Float.NaN);
+            return copy;
+        }
+
         Frame withoutSpeed() {
             if (Float.isNaN(get(Metric.SPEED))) return this;
             Frame copy = new Frame();

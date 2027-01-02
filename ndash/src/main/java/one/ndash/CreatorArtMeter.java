@@ -10,6 +10,7 @@ import android.graphics.Typeface;
 import one.ndash.CreatorArtText.Run;
 import one.ndash.CreatorPainter.Reading;
 import one.ndash.CreatorTheme.Layer;
+import one.ndash.CreatorTheme.Source;
 import one.ndash.PerformanceTelemetry.Frame;
 import one.ndash.PerformanceTelemetry.Metric;
 import one.ndash.PerformanceTelemetry.Unit;
@@ -249,19 +250,20 @@ abstract class CreatorArtMeter extends CreatorPainter.Part {
             paint.setStrokeJoin(Paint.Join.ROUND);
         }
 
-        @Override void update(Frame frame, long now) {
+        @Override void update(Frame frame, Frame graphSamples, long now) {
             trace.rewind();
-            float f = reading.fraction();
+            float f = graphSamples != null && (layer.source == Source.X || layer.source == Source.Y)
+                    ? reading.fraction(graphSamples.get(layer.source.metric)) : reading.fraction();
             while (count > 0 && now-time[(next+CAP-count)%CAP] > WINDOW) count--;
             if (Float.isNaN(f)) {
                 gap = true;
                 last = Float.NaN;
                 return;
             }
-            last = bottom-f*(bottom-top);
+            float sample = bottom-f*(bottom-top);
             long age = count == 0 ? Long.MAX_VALUE : now-time[(next+CAP-1)%CAP];
             if (gap || age >= STEP) {
-                samples[next] = last;
+                samples[next] = sample;
                 time[next] = now;
                 start[next] = gap || age > Timeline.BREAK_MS;
                 next = (next+1)%CAP;
@@ -274,7 +276,9 @@ abstract class CreatorArtMeter extends CreatorPainter.Part {
                 if (i == 0 || start[index]) trace.moveTo(x,samples[index]);
                 else trace.lineTo(x,samples[index]);
             }
-            trace.lineTo(right,last);
+            // Keep the sampled history, but never extend it to a hidden live value or mark that endpoint.
+            last = Float.isNaN(reading.raw) ? Float.NaN : sample;
+            if (!Float.isNaN(last)) trace.lineTo(right,last);
         }
 
         @Override void draw(Canvas c) {
@@ -284,9 +288,9 @@ abstract class CreatorArtMeter extends CreatorPainter.Part {
                 c.drawLine(x,0,x,layer.h,paint);
                 c.drawLine(0,y,layer.w,y,paint);
             }
-            if (Float.isNaN(last)) return;
+            if (gap) return;
             c.drawPath(trace,stroke(layer.color,layer.stroke));
-            c.drawCircle(right,last,layer.stroke*.5f,fill(layer.color));
+            if (!Float.isNaN(last)) c.drawCircle(right,last,layer.stroke*.5f,fill(layer.color));
         }
     }
 }

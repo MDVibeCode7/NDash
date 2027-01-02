@@ -252,9 +252,10 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     private StyleGallery gallery;
     private ThemeShelf.Tab startShelf = ThemeShelf.Tab.COMMUNITY;
     private CommunityPanel community;
+    private CommunityPanel.Bookmark interruptedTheme;
+    private long communityFocusFence = Long.MAX_VALUE;
     private CommunityUnlock communityUnlock;
     private CommunityUnlock.Visit communityTest;
-    private long communityGeneration;
     private CommunityView creatorView;
     private boolean communityCornersDeferred;
     private ShiftAccent creatorAccent;
@@ -338,6 +339,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             requestRefresh();
             updateRecording(now);
             if (page == Page.CHANGES && !changeLogsAllowed(now)) move(Page.DASH);
+            if (interruptedTheme != null && communityStop(now) < 0) move(Page.DASH);
             ui.postAtTime(this, nextTick);
         }
     };
@@ -639,6 +641,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
+        // A covered or in-flight round cannot grant a new visit, even after Back rebuilt the gallery.
+        communityFocusFence = hasFocus ? FactoryTelemetryFeed.lastRoundStarted() : Long.MAX_VALUE;
         if (!hasFocus && usbBackup != null) usbBackup.interrupt();
         if (foreground) {
             ui.removeCallbacks(v10FocusCheck);
@@ -647,13 +651,16 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             else if (!v10Modal.focused) ui.postDelayed(v10FocusCheck, V10_HANDOFF_MS);
         }
         if (!hasFocus && page == Page.CHANGES) move(Page.DASH);
-        if (!hasFocus) communityGeneration++;
-        if (!hasFocus && community != null) community.close();
+        if (!hasFocus && gallery != null) gallery.park(false, false);
+        if (!hasFocus && community != null) {
+            interruptedTheme = community.interrupt(communityStop(SystemClock.elapsedRealtime()));
+            if (interruptedTheme == null) move(Page.DASH);
+            else render(); // Detach every old control, including an enlarged preview.
+        }
         if (!hasFocus && communityUnlock != null) move(Page.SETTINGS);
         updateTributeWindow(hasFocus);
         if (!hasFocus) {
             clearRecordedSelector();
-            if (community != null) move(Page.DASH);
             if (adapterPanel != null) adapterPanel.reset("Connection test stopped. Test again when ready.");
             car.interruptQuickPolling();
             car.clearParkingBrake();
@@ -679,7 +686,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         v10InApp = false;
         ui.removeCallbacks(v10FocusCheck);
         if (v10Modal != null) v10Modal.release();
-        communityGeneration++;
+        if (gallery != null) gallery.park(false, false);
         if (community != null) community.close();
         AdvancedLog token = gearFeedback.advancedScope();
         if (token != null) token.seal();
@@ -693,7 +700,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         gearFeedback.sealManualTest(now);
         foreground = false;
         if (communityUnlock != null) move(Page.SETTINGS);
-        if (community != null) move(Page.DASH);
+        if (community != null || interruptedTheme != null) move(Page.DASH);
         if (adapterPanel != null) adapterPanel.reset("Connection test stopped. Test again when ready.");
         adapter.stop();
         adapterReadings = ObdGauges.EMPTY;
@@ -786,8 +793,6 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             retireV10Prompt();
         if (communityUnlock != null && !canTestCommunity()) move(Page.SETTINGS);
         if (community != null) community.renew(continuousPark ? communityPark(now) : -1, now);
-        if (communityTheme != null && page == Page.SETTINGS && settingsGroup == SettingsGroup.THEMES
-                && (!continuousPark || communityPark(now) < 0)) communityGeneration++;
         boolean samePark = continuousPark && freshAdvancedPark(now);
         updateAdvancedPark(samePark ? parkedThisPollAt : -1);
         long stopped = currentManualStoppedAt(now);
@@ -876,6 +881,8 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         }
         if (!acceleration.active()) runCapture = null;
         lastLabParkAt = gearLastMoving ? -1 : parkedThisPollAt;
+        if (gallery != null)
+            gallery.park(communityPark(SystemClock.elapsedRealtime()) >= 0, continuousPark);
         if (advancedReview() && !(v10Review != null ? sameV10 && v10Stopped(reviewManual, SystemClock.elapsedRealtime())
                 : reviewManual ? sameStopped : samePark)) leaveAdvancedReview();
         // A good poll can follow a bad one before the next frame. Retire each action independently.
@@ -891,6 +898,18 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         lastMyDashEditAt = myDashEditingAllowed(received) ? factorySpeedAt : -1;
         continuousEdit &= lastMyDashEditAt >= 0;
         if (!continuousEdit) pauseMyDash();
+        if (interruptedTheme != null) {
+            // A transient overlay can take focus without pausing the Activity. Require
+            // uninterrupted physical Park and a fresh focused poll for a *new* visit.
+            if (!continuousPark || communityStop(received) < 0) move(Page.DASH);
+            else if (communityPark(received) >= 0) {
+                CommunityPanel.Bookmark place = interruptedTheme;
+                interruptedTheme = null;
+                startShelf = place.tab;
+                render();
+                if (community != null) community.restore(place);
+            }
+        }
         if (community != null && !community.current()) move(Page.DASH);
         offerChangeLogs(SystemClock.elapsedRealtime(), previousSpeedAt, parkedThisPollAt >= 0 && !continuousPark);
         requestRefresh();
@@ -964,7 +983,11 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             String status = manualStatusText(now);
             if (!TextUtils.equals(status, manualStatus.getText())) manualStatus.setText(status);
         }
-        if (signalPanel != null) { signalPanel.show(now, hscan, polledHealth, carStatus, engine, engine.feeds(), charge.current(now)); return; }
+        if (signalPanel != null) {
+            signalPanel.show(now, hscan, polledHealth, carStatus, engine, engine.feeds(), charge.current(now),
+                    freshMyDashPoll(now) && hscan.stoppedForGDisplay());
+            return;
+        }
         if (dash == null) return;
         if (allowsTribute() && tributeLayer != null && hasWindowFocus()) updateTribute(dash);
         Frame factory = charge.apply(hscan.withReadingsFrom(dash.readings), now);
@@ -992,6 +1015,10 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         boolean freshPoll = freshMyDashPoll(now);
         Frame freshFactory = freshPoll ? factory : charge.apply(dash.readings, now);
         Frame fresh = freshPoll ? values : displayed(freshFactory, now);
+        // Only a fresh, unrounded zero establishes a stop. Hide sensor offsets on
+        // live instruments, not in the recorder, peak tables or graph samples.
+        Frame visibleValues = myDashView != null || art != null ? fresh : values;
+        if (fresh.stoppedForGDisplay()) visibleValues = visibleValues.withoutGForce();
         // A missing DCT preview is still a veto. The overlay never enters MyDashData or recorder inputs.
         boolean allowManual = showSelector && myDashEditor == null && !hasSelector && preview == DctSelectorPreview.Sample.OFF;
         FactoryNModeFeed.ManualReading manual = allowManual && engine.manualGearEnabled() ? engine.manualReading(now) : null;
@@ -1005,7 +1032,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             else if (sourceMode != ObdMode.FACTORY && estimatedBoostSeen) status += " · boost history est.";
             community.source(status);
             if (previewArt.isFreeform()) previewArt.mode(engine.driveMode());
-            previewArt.show(fresh, previewArt.my ? myDashData.pagePeaks : openingPeaks, selector, preview,
+            previewArt.show(visibleValues, fresh, previewArt.my ? myDashData.pagePeaks : openingPeaks, selector, preview,
                     manualGear, manualEstimated);
             return; // A parked preview is never displayed-gear evidence or a source of samples.
         }
@@ -1016,8 +1043,6 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             return;
         }
         openingPeaks.add(now - openedAt, values);
-        // Restrict new My Dash HSCAN instruments to the current delivered poll; never clear the independent N Mode frame.
-        Frame visibleValues = myDashView != null || creatorView != null ? fresh : values;
         boolean hasReadings = visibleValues.hasReadings()
                 || (manualGear != null && !PerformanceTelemetry.UNAVAILABLE.equals(manualGear)) || (myDashView != null
                 ? displayedSelector != ConfirmedDctSelector.Readout.UNAVAILABLE : hasSelector || hasPreview);
@@ -1039,18 +1064,18 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
         if (oilReminder != null) oilReminder.setVisibility(dash.readings.hasColdOil() ? View.VISIBLE : View.GONE);
         ShiftPattern.Cue shift = dash.cue;
         if (live != null) {
-            live.show(values, openingPeaks, visibleTemps, now, shift, selector, manualGear, manualEstimated);
+            live.show(visibleValues, openingPeaks, visibleTemps, now, shift, selector, manualGear, manualEstimated);
         }
         if (track != null) {
-            track.show(values, openingPeaks, visibleTemps, now, shift, selector, manualGear, manualEstimated);
+            track.show(visibleValues, openingPeaks, visibleTemps, now, shift, selector, manualGear, manualEstimated);
         }
         if (creatorView != null) {
-            creatorView.show(fresh, creatorView.my ? myDashData.pagePeaks : openingPeaks, selector, preview,
+            creatorView.show(visibleValues, fresh, creatorView.my ? myDashData.pagePeaks : openingPeaks, selector, preview,
                     manualGear, manualEstimated);
             if (creatorAccent != null) creatorAccent.show(shift);
             if (!creatorView.my && myDashCue != null) myDashCue.show(shift);
         }
-        if (drag != null) drag.show(values, shift);
+        if (drag != null) drag.show(visibleValues, shift);
         if (myDashView != null) {
             if (creatorView == null) myDashView.show(myDashData, manualGear, manualEstimated);
             if (myDashCue != null) myDashCue.show(shift);
@@ -1175,7 +1200,10 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         }
         if (community != null) community.close();
-        if (page != Page.COMMUNITY) communityTest = null;
+        if (page != Page.COMMUNITY) {
+            communityTest = null;
+            interruptedTheme = null;
+        }
         community = null;
         shelf = null;
         gallery = null;
@@ -1452,6 +1480,12 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
                 });
                 break;
             case COMMUNITY:
+                if (interruptedTheme != null) {
+                    shelf.detail(false);
+                    style.below(body,style.label("Waiting for confirmed Park to resume your theme preview.",
+                            18,palette.text),12,-2);
+                    break;
+                }
                 community = new CommunityPanel(body, shelf, startShelf, units, redlineRpm, communityCatalog, communityLibrary,
                         communityTheme, communityTest, new CommunityPanel.Host() {
                     private InstrumentPreview sample;
@@ -2562,7 +2596,9 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void showCustomization(LinearLayout body) {
         SettingsTiles grid = new SettingsTiles(body, style, true);
-        groupTile(grid, Icon.COLOR, SettingsGroup.THEMES, "Current: " + (modeOverride == null ? appTheme.title : modeOverride.title));
+        String current = communityTheme != null ? communityTheme.row.name
+                : modeOverride != null ? modeOverride.title : appTheme.title;
+        groupTile(grid, Icon.COLOR, SettingsGroup.THEMES, "Current: " + current);
         grid.add(Icon.PAGES, PAGES_TITLE, "Order, visibility and start page", () -> move(Page.PAGES));
         grid.add(Icon.GAUGES, LAYOUT_TITLE, "Arrange Street gauges", () -> move(Page.LAYOUT));
         groupTile(grid, Icon.CLOCK, SettingsGroup.HEADER, "Clock style and page buttons");
@@ -2591,8 +2627,18 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     // Community artwork and menu colours never change a saved palette, Garage setup or canvas.
     private long communityPark(long now) {
-        if (documentBusy || !foreground || !hasWindowFocus() || isFinishing() || isDestroyed() || dialog != null) return -1;
-        return myDashStop(now) != null ? labParkedAt(now) : -1;
+        return hasWindowFocus() ? communityStopAfter(now, communityFocusFence) : -1;
+    }
+
+    // Without focus this is evidence for retaining a bookmark, never an action permit.
+    private long communityStop(long now) {
+        return communityStopAfter(now, 0);
+    }
+
+    private long communityStopAfter(long now, long afterRound) {
+        if (documentBusy || !foreground || isFinishing() || isDestroyed() || dialog != null) return -1;
+        FactoryTelemetryFeed.SelectorBatteryDetails stop = myDashStop(now);
+        return stop != null && stop.round > afterRound ? labParkedAt(now) : -1;
     }
 
     private boolean canTestCommunity() {
@@ -2602,10 +2648,10 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private boolean openCommunity(ThemeShelf.Tab target, boolean sync) {
-        if (page != Page.SETTINGS || settingsGroup != SettingsGroup.THEMES || shelf == null
+        if (page != Page.SETTINGS || settingsGroup != SettingsGroup.THEMES || shelf == null || gallery == null
                 || !shelf.root.isAttachedToWindow()) return true;
         if (documentBusy) { toast("Wait for the current file operation to finish."); return true; }
-        if (communityPark(SystemClock.elapsedRealtime()) < 0) {
+        if (!gallery.parked() || communityPark(SystemClock.elapsedRealtime()) < 0) {
             if (target == ThemeShelf.Tab.FAVOURITES) return false; // Local built-ins only.
             toast("Community themes require fresh stopped speed and confirmed factory Park.");
             return true;
@@ -2618,7 +2664,7 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
 
     private void communityGesture(Button browse) {
         ScreenActions owner = screenActions;
-        if (CommunityUnlock.provisioned(this)) browse.setOnLongClickListener(v -> {
+        browse.setOnLongClickListener(v -> {
             if (v == browse && v.isLongClickable() && owner.accepts(v)
                     && page == Page.SETTINGS && settingsGroup == SettingsGroup.THEMES) {
                 if (canTestCommunity() && CommunityUnlock.provisioned(this)) move(Page.COMMUNITY_UNLOCK);
@@ -2630,23 +2676,26 @@ public final class NDashActivity extends Activity implements LiveDashboard.Actio
     }
 
     private void showAppearanceSettings(LinearLayout body) {
-        long visit = communityGeneration;
-        gallery = new StyleGallery(shelf, settingsScroll, gallerySamples(), appTheme, styledFaces, modeOverride,
-                communityTheme == null ? null : communityTheme.row.name, new StyleGallery.Actions() {
+        // Probe test provisioning on entry, never from a poll that replaces a shelf button.
+        boolean provisioned = CommunityUnlock.provisioned(this);
+        gallery = new StyleGallery(shelf, settingsScroll, this::gallerySamples, appTheme, styledFaces, modeOverride,
+                communityTheme == null ? null : communityTheme.row.name, communityPark(SystemClock.elapsedRealtime()) >= 0,
+                new StyleGallery.Actions() {
             @Override public boolean open(ThemeShelf.Tab tab, boolean sync) { return openCommunity(tab, sync); }
-            @Override public void testGesture(Button button) { communityGesture(button); }
+            @Override public void testGesture(Button button) { if (provisioned) communityGesture(button); }
             @Override public void apply(StyleGallery owner, AppTheme selected, boolean faces) {
                 if (!foreground || page != Page.SETTINGS || settingsGroup != SettingsGroup.THEMES
                         || owner.getParent() != body || settingsScroll == null || body.getParent() != settingsScroll) return;
                 if (!displayEditReady()) return;
                 if (communityTheme != null) {
                     try {
-                        communityLibrary.revert(() -> CommunityCatalog.require(visit == communityGeneration
+                        communityLibrary.revert(() -> CommunityCatalog.require(owner == gallery && owner.parked()
                                 && owner.isAttachedToWindow() && communityPark(SystemClock.elapsedRealtime()) >= 0));
                         communityTheme = null;
                     } catch (IOException failure) {
-                        toast("Keep the car in Park and select the built-in theme again.");
-                        render();
+                        toast(communityPark(SystemClock.elapsedRealtime()) < 0 || !owner.parked()
+                                ? "Wait for confirmed Park, then tap Apply again."
+                                : "Could not switch themes. Check radio storage and try again.");
                         return;
                     }
                 }

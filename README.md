@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/MDVibeCode7/NDash/releases/download/v1.0.0/one.ndash-1.0.0-nemesis-usb.zip">Download 1.0.0 for USB</a></strong><br>
+  <strong><a href="https://github.com/MDVibeCode7/NDash/releases/download/v1.0.1/one.ndash-1.0.1-nemesis-usb.zip">Download 1.0.1 for USB</a></strong><br>
   <a href="#install-with-nemesis">Install guide</a> ·
   <a href="COMPATIBILITY.md">Compatibility</a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -24,9 +24,9 @@
 
 > **Updating?** Export your drives, runs, reports and layouts first. NEMESIS Manager may delete app data. The [optional settings helper](#optional-settings-backup) only restores preferences it saved before the update.
 
-## NDash 1.0.0 · Build 63
+## NDash 1.0.1 · Build 64
 
-**New since 0.4.12:** Preview your pages during setup, choose from 19 built-in themes, or download approved Community designs. You can now save display settings automatically on compatible radios and make a separate USB backup of layouts, themes, drives and runs. [Read the upgrade guide first](UPDATES.md).
+**New in 1.0.1:** Themes & Colors opens faster and shows your active Community theme by name. Switch straight to a built-in theme without losing downloads or favourites. A brief Cold oil reminder no longer takes you out of a preview while Park stays confirmed. Live G readings go blank at a confirmed stop, without changing your recordings. [Full changelog](CHANGELOG.md) · [Back up before updating](UPDATES.md).
 
 **Match the menus to a Freeform V3 design.** While parked, open **Settings → Customization → Themes & Colors → Downloaded** and preview the design. If a Custom Look preview opens first, tap **Back** once to see the tabs. Under **Settings & menus**, choose **Keep my colours** (default) or **Match theme**, then **Apply**. Back discards the selection. To change just the colours, reopen the active download, select the other option and apply it. Switching to another revision starts with your own colours.
 
@@ -38,7 +38,7 @@ On a clutch-pedal Elantra N, safely park and open **Settings → RPM & Shift →
 
 **Community** is in Themes & Colors. The browser supports approved Full Custom V2 and Freeform V3 designs. Studio exports are appearance data, not installers. Sync, Download and Apply are separate steps.
 
-**Change Logs:** On an update, NDash offers a QR code at a verified stop. **Okay** dismisses it for that build. **Back** defers it without a repeat in the same visit. If the radio cannot confirm a safe stop, use **Settings → General → Change Logs** while parked. The code points to `https://ndash.ca/changelog` on your phone, not a browser or sign-in on the radio. The website rolls out separately. If it opens the homepage, read the [full change log here](CHANGELOG.md). An install that loses all data and has no recoverable copy looks like a new install and starts with Welcome instead.
+**Change Logs:** On an update, NDash offers a QR code at a verified stop. **Okay** dismisses it for that build. **Back** defers it without a repeat in the same visit. If the radio cannot confirm a safe stop, use **Settings → General → Change Logs** while parked. The code points to `https://ndash.ca/changelog` on your phone, not a browser or sign-in on the radio. You can also read the [full changelog on GitHub](CHANGELOG.md). An install that loses all data and has no recoverable copy looks like a new install and starts with Welcome instead.
 
 ### Use a reviewed design
 
@@ -46,7 +46,7 @@ Open **Settings → Customization → Themes & Colors**. The gallery uses the sa
 
 - **Official** includes all 19 built-in themes. Tap a card, then try Street, Track or My Dash. **Enlarge** opens the preview; **Back** closes it, then returns to the gallery. Scroll below the cards for Custom Look.
 - **Community** lists approved Full Custom V2 and Freeform V3 revisions. With fresh stopped speed and confirmed factory Park, connect to Wi-Fi and tap **Sync**. This refreshes the catalogue and renders small Street pictures with sample data. It never activates a design. If an older entry lacks artwork, sync again. Open an unsaved design over Wi-Fi to check its current revision, then choose **Download** to keep a copy.
-- **Downloaded** works offline while parked. Preview the saved revision and tap **Apply**. Removing its download does not remove the active dashboard. To revert, choose **Use built-in theme** or apply a built-in theme while parked. A missing or unreadable active copy falls back to the built-in view.
+- **Downloaded** works offline while parked. Preview the saved revision and tap **Apply**. Removing its download does not remove the active dashboard. To switch directly while parked, open **Official**, choose a design and tap **Apply built-in**. This keeps your downloads and favourites. A missing or unreadable active copy falls back to the built-in view.
 - **Favourites** collects hearts on this radio. This is not a download. Without confirmed Park, only official favourites are shown.
 
 **Freeform V3:** In Studio, place the Settings gear separately on Street, Track and My Dash. Leave space around it, especially on a compact screen. The gear is a picture in the preview. After Apply it opens NDash Settings, even above another layer. This is the only Settings button on a live V3 page. The design fills a 1920 × 720 dashboard without a header and scales proportionally at other sizes. Include clock and drive mode layers where you want them. Swipe between enabled pages, even with page buttons enabled for other layouts. NDash keeps active warnings and recording indicators visible. A paused My Dash edit can temporarily show its recovery controls.
@@ -59,7 +59,7 @@ The dashboard uses NDash readings, not the samples on the cards. Parking, networ
 
 ### Manual USB backup & restore
 
-In Build 63, stop recording and stay stopped in factory Park. Use **Settings → General → USB backup & restore** to save layouts, downloaded themes, favourites, saved drives and drag runs. Keep the verified `.ndashbackup` file private: it is **not encrypted**. Select and review a file before confirming a restore. Existing settings and files take priority. Garage stays in automatic display backup. This does not transfer permissions, adapters or safety opt-ins. See [recovery and first-upgrade limits](UPDATES.md).
+In 1.0.0 or later, stop recording and stay stopped in factory Park. Use **Settings → General → USB backup & restore** to save layouts, downloaded themes, favourites, saved drives and drag runs. Keep the verified `.ndashbackup` file private: it is **not encrypted**. Select and review a file before confirming a restore. Existing settings and files take priority. Garage stays in automatic display backup. This does not transfer permissions, adapters or safety opt-ins. See [recovery and first-upgrade limits](UPDATES.md).
 
 ### Automatic backup
 
@@ -110,24 +110,24 @@ If you’re upgrading from 0.4.1, you can now preview **18 gauge styles**. Recen
 
 1. Park safely. Check [compatibility](COMPATIBILITY.md) and confirm your Standard Gen5W head unit already runs **NEMESIS 1.17 or newer**.
 2. If upgrading, export important logs, runs, reports and layouts first; NEMESIS Manager can remove the previous APK and its data. If you installed the old **NDash Factory Strip Trial**, uninstall **that helper** from NEMESIS Manager first. If it reports recovery pending, don't force removal.
-3. Download the [NDash 1.0.0 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v1.0.0/one.ndash-1.0.0-nemesis-usb.zip). Extract the **outer ZIP** to the root of a clean USB drive. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
+3. Download the [NDash 1.0.1 USB installer](https://github.com/MDVibeCode7/NDash/releases/download/v1.0.1/one.ndash-1.0.1-nemesis-usb.zip). Extract the **outer ZIP** to the root of a clean USB drive. `NEMESIS.data` and `packages/` must be at the top level. Leave the ZIP inside `packages/` compressed. Use a separate storage-only stick for saving reports.
 4. Insert the USB and confirm the NDash install in NEMESIS Manager. Launch **NDash** from Android Apps or My Packages. Remove it through My Packages if you no longer need it.
 
-[Signed release files](https://github.com/MDVibeCode7/NDash/releases/tag/v1.0.0) · [Checksums](https://github.com/MDVibeCode7/NDash/releases/download/v1.0.0/NDash-1.0.0.sha256) · [All releases](https://github.com/MDVibeCode7/NDash/releases)
+[Signed release files](https://github.com/MDVibeCode7/NDash/releases/tag/v1.0.1) · [Checksums](https://github.com/MDVibeCode7/NDash/releases/download/v1.0.1/NDash-1.0.1.sha256) · [All releases](https://github.com/MDVibeCode7/NDash/releases)
 
 <details>
 <summary>Which file do I need? USB installer, Store package and APK</summary>
 
 Use the USB installer for NEMESIS Manager. Do not mix installers on one stick. Local unsigned builds are for verification only.
 
-| 1.0.0 file | Use |
+| 1.0.1 file | Use |
 | --- | --- |
-| `one.ndash-1.0.0-nemesis-usb.zip` | Manual installation through NEMESIS using a USB drive. |
-| `one.ndash-1.0.0-nemesis-package.zip` | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
-| `NDash-1.0.0.apk` | For an existing supported APK installation path. Not needed if you used the USB installer. |
-| `NDash-1.0.0.sha256` | Verify the downloads before installing. |
+| `one.ndash-1.0.1-nemesis-usb.zip` | Manual installation through NEMESIS using a USB drive. |
+| `one.ndash-1.0.1-nemesis-package.zip` | The inner ZIP for NEMESIS Store submission. Upload it unchanged, not the USB wrapper. |
+| `NDash-1.0.1.apk` | For an existing supported APK installation path. Not needed if you used the USB installer. |
+| `NDash-1.0.1.sha256` | Verify the downloads before installing. |
 
-Android build **63** uses the regular app identity. An in-place APK update requires the existing NDash release certificate. NEMESIS 1.17 or newer is required for [descriptor 1.2](https://github.com/xwtk/hmg_nemesis/wiki/Packages#2-nemesisdata--nemesis). Manager may not offer an update if your private build is also named 1.0.0. Stop if an update is refused. Do not force it.
+Android build **64** uses the regular app identity. An in-place APK update requires the existing NDash release certificate. NEMESIS 1.17 or newer is required for [descriptor 1.2](https://github.com/xwtk/hmg_nemesis/wiki/Packages#2-nemesisdata--nemesis). Manager may not offer an update if your private build is also named 1.0.1. Stop if an update is refused. Do not force it.
 
 </details>
 

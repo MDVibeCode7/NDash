@@ -1,4 +1,4 @@
-# NDash 1.0.0 · Advanced Logs V10
+# NDash 1.0.1 · Advanced Logs V10
 
 **One capture, one file.** Use it when troubleshooting an issue. You do not need to start Gear & volunteer, 6MT or Octane recorders separately. Saved reports from earlier versions are still readable and export in their original formats.
 

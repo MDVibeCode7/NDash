@@ -56,11 +56,15 @@ final class CreatorPainter {
     boolean hasGear() { return readings[Source.GEAR.ordinal()] != null; }
 
     void update(Frame frame, Timeline.Peaks peaks, String gear, String kind) {
+        update(frame, frame, peaks, gear, kind);
+    }
+
+    void update(Frame frame, Frame graphSamples, Timeline.Peaks peaks, String gear, String kind) {
         if (frame == null) frame = PerformanceTelemetry.vehicleUnavailable();
         for (Reading reading : readings)
             if (reading != null) reading.update(frame,peaks,gear,kind,units);
         long now = SystemClock.elapsedRealtime();
-        for (Part part : parts) part.update(frame,now);
+        for (Part part : parts) part.update(frame,graphSamples,now);
     }
 
     /** Share one native conversion per source. Never synthesize gear from a raw field,
@@ -74,7 +78,10 @@ final class CreatorPainter {
 
         Reading(Source source) { this.source = source; }
 
-        float fraction() { return Math.min(1,Math.abs(raw) / source.max); }
+        float fraction() { return fraction(raw); }
+        float fraction(float value) {
+            return Float.isInfinite(value) ? Float.NaN : Math.min(1,Math.abs(value) / source.max);
+        }
 
         void update(Frame frame, Timeline.Peaks peaks, String gear, String kind, DashboardUnits units) {
             if (source == Source.GEAR) {
@@ -146,6 +153,8 @@ final class CreatorPainter {
 
         final int ink(int rgb) { return composite ? rgb : (layer.alpha << 24) | (rgb & 0xffffff); }
 
+        // Only a V2 graph consumes the separate series. All other parts see the live display frame.
+        void update(Frame frame, Frame graphSamples, long now) { update(frame,now); }
         void update(Frame frame, long now) { }
         abstract void draw(Canvas canvas);
     }

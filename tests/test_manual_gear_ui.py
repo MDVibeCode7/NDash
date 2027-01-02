@@ -26,8 +26,10 @@ assert 'engine.setManualFallbackEnabled(' in app and 'preferences.getBoolean(MAN
 assert 'myDashView.show(myDashData, manualGear, manualEstimated)' in present
 assert '!creatorView.my ? engine.manualGear' not in present and '!previewArt.my ? engine.manualGear' not in present
 assert 'token.display(now, selector, preview,' in present
+assert 'Frame visibleValues = myDashView != null || art != null ? fresh : values;' in present
+assert 'if (fresh.stoppedForGDisplay()) visibleValues = visibleValues.withoutGForce();' in present
 for view, kind in [('live', 'Live'), ('track', 'Track')]:
-    line = next(line for line in present.splitlines() if view + '.show(values,' in line)
+    line = next(line for line in present.splitlines() if view + '.show(visibleValues,' in line)
     assert line.endswith('selector, manualGear, manualEstimated);')
     assert 'selector.show(gear, manualGear, manualEstimated);' in (src / (kind + 'Dashboard.java')).read_text()
 assert 'engine.manualGearPoll(' in method(app, '    private void onFactoryReading(')

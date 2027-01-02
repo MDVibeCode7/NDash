@@ -9,10 +9,10 @@ import tempfile
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-APK = 'NDash-1.0.0.apk'
-CHECKSUMS = 'NDash-1.0.0.sha256'
-INNER = 'one.ndash-1.0.0-nemesis-package.zip'
-USB = 'one.ndash-1.0.0-nemesis-usb.zip'
+APK = 'NDash-1.0.1.apk'
+CHECKSUMS = 'NDash-1.0.1.sha256'
+INNER = 'one.ndash-1.0.1-nemesis-package.zip'
+USB = 'one.ndash-1.0.1-nemesis-usb.zip'
 INPUTS = ('scripts/package.sh', 'scripts/toolchain.sh', 'ndash/src/main/AndroidManifest.xml',
           'ndash/packaging/NEMESIS.data', 'ndash/packaging/icon.png')
 
@@ -54,6 +54,6 @@ def check(apk):
 
 
 if __name__ == '__main__':
-    assert len(sys.argv) == 2, 'Usage: test_package_outputs.py /path/to/NDash-1.0.0.apk'
+    assert len(sys.argv) == 2, 'Usage: test_package_outputs.py /path/to/NDash-1.0.1.apk'
     check(Path(sys.argv[1]).resolve(strict=True))
     print('PASS: verified exact release filenames and checksums; previous build files untouched.')

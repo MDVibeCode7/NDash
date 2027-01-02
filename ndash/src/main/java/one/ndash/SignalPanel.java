@@ -27,6 +27,7 @@ final class SignalPanel extends LinearLayout {
     private final List<FeedRow> feedRows = new ArrayList<>();
     private final TextView feed;
     private long previousUpdate = Long.MIN_VALUE;
+    private boolean gHidden;
 
     SignalPanel(Context context, DashStyle style, DashboardUnits units, boolean narrow, Runnable goToLogs,
                 Runnable advancedLogs) {
@@ -165,16 +166,23 @@ final class SignalPanel extends LinearLayout {
     }
 
     void show(long now, Frame hscan, SignalHealth polled, FactoryTelemetryFeed.Status carStatus,
-              FactoryNModeFeed engine, FeedHealth feeds, BatteryCharge.Reading charge) {
-        if (previousUpdate != Long.MIN_VALUE && now - previousUpdate < 200) return;
-        previousUpdate = now;
+              FactoryNModeFeed engine, FeedHealth feeds, BatteryCharge.Reading charge, boolean hideG) {
+        // A stop transition updates just the G rows without postponing the next full refresh.
+        boolean fullUpdate = previousUpdate == Long.MIN_VALUE || now - previousUpdate >= 200;
+        if (!fullUpdate && hideG == gHidden) return;
+        gHidden = hideG;
         Frame motor = engine.readings(now);
         TemperatureSamples temperatures = engine.temperatureSamples();
-        String recovery = engine.recoveryStatus();
-        text(feed, carStatus.label + "  /  " + engine.status(motor, now) + (recovery.isEmpty() ? "" : "\n" + recovery));
-        for (FeedRow row : feedRows) row.render(feeds.snapshot(row.source, now));
+        if (fullUpdate) {
+            previousUpdate = now;
+            String recovery = engine.recoveryStatus();
+            text(feed, carStatus.label + "  /  " + engine.status(motor, now) + (recovery.isEmpty() ? "" : "\n" + recovery));
+            for (FeedRow row : feedRows) row.render(feeds.snapshot(row.source, now));
+        }
         for (Reading row : readings) {
             Metric metric = row.metric;
+            boolean gAxis = isGAxis(metric);
+            if (!fullUpdate && !gAxis) continue;
             if (metric == Metric.BATTERY_CHARGE) {
                 if (charge == null) row.render(SignalHealth.State.MISSING, -1, Float.NaN);
                 else row.render(SignalHealth.State.LIVE, now - charge.at, charge.percent);
@@ -188,13 +196,17 @@ final class SignalPanel extends LinearLayout {
             long seenAt = row.fromEngine ? engine.lastValidAt(metric) : polled.last(metric);
             float value = (row.fromEngine ? motor : hscan).get(metric);
             SignalHealth.State state = SignalHealth.state(value, seenAt, now, window(metric, row.fromEngine));
-            row.render(state, now - seenAt, value);
+            row.render(state, now - seenAt, hideG && gAxis ? Float.NaN : value);
         }
+    }
+
+    private static boolean isGAxis(Metric metric) {
+        return metric == Metric.G_LONGITUDINAL || metric == Metric.G_LATERAL;
     }
 
     private static long window(Metric metric, boolean engine) {
         if (!engine) return POLL_AGE_MS;
-        if (metric == Metric.G_LONGITUDINAL || metric == Metric.G_LATERAL) return GForceSignal.MAX_AGE_MS;
+        if (isGAxis(metric)) return GForceSignal.MAX_AGE_MS;
         return PerformanceTelemetry.ENGINE_SAMPLE_MAX_AGE_MS;
     }
 

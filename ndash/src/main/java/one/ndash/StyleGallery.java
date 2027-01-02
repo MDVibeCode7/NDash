@@ -2,8 +2,10 @@
 package one.ndash;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.util.LruCache;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.Button;
@@ -11,6 +13,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import one.ndash.InstrumentPreview.Page;
@@ -18,6 +22,8 @@ import one.ndash.ThemeShelf.Tab;
 
 /** The local part of the radio gallery. A selection is a draft until Apply. */
 final class StyleGallery extends LinearLayout {
+    interface Samples { InstrumentPreview get(); }
+
     interface Actions {
         void apply(StyleGallery owner, AppTheme theme, boolean faces);
         boolean open(Tab tab, boolean sync);
@@ -25,7 +31,8 @@ final class StyleGallery extends LinearLayout {
     }
     private final ThemeShelf ui;
     private final DashStyle chrome;
-    private final InstrumentPreview renderer;
+    private final Samples samples;
+    private InstrumentPreview renderer;
     private final Actions actions;
     private final AppTheme applied;
     private final boolean appliedFaces;
@@ -36,23 +43,26 @@ final class StyleGallery extends LinearLayout {
     private final List<Button> cards = new ArrayList<>();
     private final List<View> rows = new ArrayList<>();
     private AppTheme preview;
+    private Button apply;
+    private boolean parked;
     private Tab tab = Tab.OFFICIAL;
     private boolean faces, facesEdited, returnToMixed;
     private Page page = Page.STREET;
     private int pageIndex, previousY, restorePage = -1;
     private final ViewTreeObserver.OnScrollChangedListener scrollChanged = this::position;
 
-    StyleGallery(ThemeShelf ui, ScrollView scroll, InstrumentPreview renderer, AppTheme applied,
-                 boolean faces, DashboardTheme modeOverride, String communityName, Actions actions) {
+    StyleGallery(ThemeShelf ui, ScrollView scroll, Samples samples, AppTheme applied,
+                 boolean faces, DashboardTheme modeOverride, String communityName, boolean parked, Actions actions) {
         super(scroll.getContext());
         this.ui = ui;
         this.scroll = scroll;
         chrome = ui.style;
-        this.renderer = renderer;
+        this.samples = samples;
         this.actions = actions;
         this.applied = applied;
         this.appliedFaces = faces;
         this.communityName = communityName;
+        this.parked = parked;
         status = communityName != null ? "Community: " + communityName
                 : modeOverride == null ? "Applied: " + applied.title : "Drive mode: " + modeOverride.title;
         setOrientation(VERTICAL);
@@ -82,20 +92,26 @@ final class StyleGallery extends LinearLayout {
         else position();
     }
 
+    private void selectTab(Tab next) {
+        if (next == Tab.OFFICIAL || !actions.open(next,false)) browse(next);
+    }
+
+    private Button syncButton() {
+        return ui.button("Sync","Sync approved themes",() -> actions.open(Tab.COMMUNITY,true));
+    }
+
     private void browse(Tab shelf) {
         restorePage = -1;
         tab = shelf;
         preview = null;
+        apply = null;
         faces = appliedFaces;
         facesEdited = false;
         page = Page.STREET;
         inspector.removeAllViews(); inspector.setVisibility(GONE);
         removeViews(1,getChildCount()-1);
         scroll.scrollTo(0,0);
-        Button community = ui.tabs(tab, next -> {
-            if (next == Tab.OFFICIAL || !actions.open(next,false)) browse(next);
-        },ui.button("Sync","Sync approved themes",() -> actions.open(Tab.COMMUNITY,true)),false);
-        actions.testGesture(community);
+        actions.testGesture(ui.tabs(tab,this::selectTab,syncButton(),false));
         cards.clear(); items.clear(); rows.clear();
         for (AppTheme choice : AppTheme.CHOICES)
             if (tab == Tab.OFFICIAL || ui.liked(ThemeShelf.key(choice))) items.add(choice);
@@ -130,12 +146,19 @@ final class StyleGallery extends LinearLayout {
         pager(0);
     }
 
+    // Building an inspector also simulates the history displayed in its graphs.
+    // Do that only for a full preview or a missing illustration, once per visit.
+    private InstrumentPreview renderer() {
+        if (renderer == null) renderer = samples.get();
+        return renderer;
+    }
+
     private LinearLayout card(AppTheme choice) {
         boolean active = communityName == null && choice == applied;
         Button pick = ui.button(choice.title,"Preview " + choice.title,() -> select(choice));
         cards.add(pick);
         pick.setSelected(active);
-        return ui.card(thumbnail(getContext(),renderer,choice),pick,"NDash · " + (choice.style == InstrumentStyle.CLASSIC ? "Classic" : choice.style.detail),
+        return ui.card(thumbnail(getContext(),this::renderer,choice,chrome.compact),pick,"NDash · " + (choice.style == InstrumentStyle.CLASSIC ? "Classic" : choice.style.detail),
                 active ? "ACTIVE" : "",ui.heart(ThemeShelf.key(choice),choice.title,() -> {
                     int current = pageIndex;
                     browse(tab);
@@ -143,14 +166,31 @@ final class StyleGallery extends LinearLayout {
                 }),active);
     }
 
-    // Render only visible rows, at card resolution. Full-size images belong to the inspector.
-    static View thumbnail(android.content.Context context, InstrumentPreview renderer, AppTheme choice) {
+    // The native Street illustrations use an isolated stock layout. Keep only one
+    // row between visits. Opening a card still renders the driver's actual setup.
+    private static final LruCache<String,Bitmap> posters = new LruCache<>(3);
+
+    private static Bitmap illustration(android.content.Context context, AppTheme choice, boolean compact) {
+        String path = ThemeShelf.key(choice) + (compact ? "-compact.webp" : ".webp");
+        Bitmap bitmap = posters.get(path);
+        if (bitmap != null) return bitmap;
+        try (InputStream stream = context.getAssets().open(path)) {
+            bitmap = BitmapFactory.decodeStream(stream);
+            if (bitmap != null) posters.put(path,bitmap);
+            return bitmap;
+        } catch (IOException missing) {
+            return null; // A new theme without a poster can still use its native preview.
+        }
+    }
+
+    static View thumbnail(android.content.Context context, Samples fallback, AppTheme choice, boolean compact) {
         return new View(context) {
             private final Rect box = new Rect();
             private Bitmap bitmap;
             @Override protected void onDraw(Canvas canvas) {
-                if (bitmap == null) bitmap = renderer.thumbnail(choice);
                 if (getWidth() == 0 || getHeight() == 0) return;
+                if (bitmap == null) bitmap = illustration(getContext(),choice,compact);
+                if (bitmap == null) bitmap = fallback.get().thumbnail(choice);
                 float scale = Math.min(getWidth()/(float)bitmap.getWidth(),getHeight()/(float)bitmap.getHeight());
                 int w = Math.round(bitmap.getWidth()*scale), h = Math.round(bitmap.getHeight()*scale);
                 box.set((getWidth()-w)/2,(getHeight()-h)/2,(getWidth()-w)/2+w,(getHeight()-h)/2+h);
@@ -223,6 +263,30 @@ final class StyleGallery extends LinearLayout {
 
     void select(AppTheme next) { select(next, false); }
 
+    private Button applyButton(AppTheme choice) {
+        return ui.primary(ui.button(communityName == null ? "Apply theme" : "Apply built-in",
+                "Apply dashboard appearance",() -> actions.apply(this,choice,faces)));
+    }
+
+    boolean parked() { return parked; }
+
+    // A new grant needs new entry views: a posted performClick still targets the
+    // original button even if Android cancelled the touch. Keep the list and draft.
+    void park(boolean ready, boolean continuous) {
+        boolean renew = ready && (!parked || !continuous);
+        parked = ready;
+        // Back (including system Back) may only return to mixed Favourites on the
+        // original grant. After a lapse it returns locally; tap Favourites to re-enter.
+        if (!ready || renew) returnToMixed = false;
+        if (!renew) return;
+        if (preview == null) {
+            actions.testGesture(ui.entryButtons(tab,this::selectTab,syncButton()));
+            return;
+        }
+        if (apply == null || communityName == null) return;
+        apply = ThemeShelf.replaceEntry(apply,applyButton(preview));
+    }
+
     private void select(AppTheme next, boolean enlarge) {
         if (preview == null) previousY = scroll.getScrollY();
         preview = next;
@@ -237,11 +301,12 @@ final class StyleGallery extends LinearLayout {
         photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photo.setBackgroundColor(next.colors.background);
         photo.setContentDescription(next.title + " · " + page.label + " · Simulated preview");
-        photo.setImageBitmap(renderer.photo(page,next.style,next.colors,faces));
+        InstrumentPreview previewData = renderer();
+        photo.setImageBitmap(previewData.photo(page,next.style,next.colors,faces));
         chrome.below(left,photo,0,small ? 136 : 289);
         LinearLayout nav = ui.row();
         chrome.beside(nav,ui.button("‹","Previous theme",() -> step(-1)),0);
-        String kind = page == Page.MY_DASH && renderer.example ? "Daily example" : page.label;
+        String kind = page == Page.MY_DASH && previewData.example ? "Daily example" : page.label;
         chrome.share(nav,chrome.fitted("Simulated · " + kind,small ? 14 : 17,chrome.theme.dim),1,4,36);
         chrome.beside(nav,ui.button("›","Next theme",() -> step(1)),4);
         chrome.below(left,nav,small ? 3 : 8,48);
@@ -265,8 +330,7 @@ final class StyleGallery extends LinearLayout {
         keep.setEnabled(!classic); styled.setEnabled(!classic);
         chrome.share(treatment,keep,1,0,48);chrome.share(treatment,styled,1,3,48);
         chrome.below(info,treatment,small ? 3 : 7,48);
-        Button apply = ui.primary(ui.button(communityName == null ? "Apply theme" : "Apply built-in",
-                "Apply dashboard appearance",() -> actions.apply(this,next,faces)));
+        apply = applyButton(next);
         String caption = "Simulated · " + page.label;
         Button zoom = ui.button("Enlarge","Enlarge",() -> ui.zoom(photo,caption));
         if (small) {

@@ -56,6 +56,10 @@ public final class MyDashDataTest {
         data.update(sample(0,920,0,-.2f,-.1f),TemperatureSamples.EMPTY,1010,Readout.DRIVE);
         near(data.value(SPEED),0); near(data.high(SPEED),120); near(data.low(BOOST),0); near(data.high(BOOST),12);
         near(data.low(LAT_G),-.6f); near(data.high(LAT_G),-.2f); near(data.high(COMBINED_G),1);
+        missing(data.value(LAT_G)); missing(data.value(LONG_G)); missing(data.value(COMBINED_G));
+        near(data.pagePeaks.high(Metric.G_LATERAL),-.2f);
+        data.update(sample(.01f,920,0,0,0),TemperatureSamples.EMPTY,1011,Readout.DRIVE);
+        near(data.value(LAT_G),0); near(data.value(LONG_G),0); near(data.value(COMBINED_G),0);
         check("DCT selector".equals(data.title(DCT)) && "D".equals(data.number(DCT,data.value(DCT))),"selector caption");
         missing(data.high(DCT)); missing(data.low(DCT));
         data.update(NONE,TemperatureSamples.EMPTY,1160,Readout.UNAVAILABLE);
